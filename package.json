@@ -1,0 +1,23 @@
+{
+  "name": "gambler",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "test": "npm test -w server",
+    "predev": "node scripts/free-port.mjs",
+    "preshare": "node scripts/free-port.mjs",
+    "dev": "concurrently -n server,client -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run build && npm run start -w server",
+    "tunnel": "node scripts/tunnel.mjs",
+    "share": "npm run build && concurrently --kill-others -n server,tunnel -c yellow,magenta \"npm run start -w server\" \"npm run tunnel\"",
+    "db:generate": "npm run db:generate -w server",
+    "db:studio": "npm run db:studio -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}
