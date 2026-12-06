@@ -56,13 +56,15 @@ export function setupRealtime(httpServer: HttpServer) {
     }
   }
 
-  tables.set(
-    "free-bet",
-    new BlackjackTable(io, "free-bet", {
-      onSettle: applyResults,
-      onSeatsChanged: () => io.emit("floor:counts", floorCounts()),
-    }),
-  );
+  for (const id of ["free-bet", "trilux"] as const) {
+    tables.set(
+      id,
+      new BlackjackTable(io, id, {
+        onSettle: applyResults,
+        onSeatsChanged: () => io.emit("floor:counts", floorCounts()),
+      }),
+    );
+  }
 
   // ---------- Presence ----------
 
@@ -159,6 +161,24 @@ export function setupRealtime(httpServer: HttpServer) {
       ack?.(err ? { error: err } : { rigs: t.rigsFor(player.id) });
     });
 
+    socket.on("admin:count", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!admin) return ack?.({ error: "Only admins can change the count" });
+      if (!t) return ack?.({ error: "Join the table first" });
+      const dir = (payload as { dir?: unknown } | null)?.dir;
+      if (dir !== 1 && dir !== -1) return ack?.({ error: "dir must be 1 or -1" });
+      const err = t.adjustCount(dir);
+      ack?.(err ? { error: err } : {});
+    });
+
+    socket.on("admin:shuffle", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!admin) return ack?.({ error: "Only admins can shuffle" });
+      if (!t) return ack?.({ error: "Join the table first" });
+      t.reshuffle();
+      ack?.({});
+    });
+
     // Blackjack actions from the seated player.
     const bjHandler =
       (fn: (t: BlackjackTable, userId: number, payload: any) => string | null) =>
@@ -176,7 +196,15 @@ export function setupRealtime(httpServer: HttpServer) {
     socket.on("bj:repeat", bjHandler((t, uid) => t.repeatBet(uid)));
     socket.on("bj:ready", bjHandler((t, uid) => t.ready(uid)));
     socket.on("bj:insurance", bjHandler((t, uid, p) => t.insure(uid, p?.take === true)));
-    socket.on("bj:action", bjHandler((t, uid, p) => t.act(uid, p?.action as Action)));
+    socket.on("bj:speed", bjHandler((t, uid, p) => t.setSpeed(uid, p?.level)));
+    socket.on(
+      "bj:action",
+      bjHandler((t, uid, p) => {
+        const aimed =
+          Number.isInteger(p?.hand) && Number.isInteger(p?.cards) ? { hand: p.hand, cards: p.cards } : undefined;
+        return t.act(uid, p?.action as Action, aimed);
+      }),
+    );
 
     socket.on("disconnect", () => {
       const t = seatedTable();

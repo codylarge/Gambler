@@ -3,16 +3,25 @@ import type { Server } from "socket.io";
 import {
   BlackjackGame,
   betTotal,
-  handValue,
+  RANKS,
   spotMax,
   type Action,
   type BetSpot,
+  type BlackjackVariantId,
+  DEFAULT_SPEED,
+  SPEEDS,
+  type Speed,
   type DealerAceRig,
+  type FixedCards,
+  type Rank,
   type Push22Rig,
   type RoundResult,
   type TestRigs,
+  wonBets,
 } from "../../../shared/blackjack.js";
-import type { GameId, PlayerSummary } from "../../../shared/games.js";
+import type { PlayerSummary } from "../../../shared/games.js";
+import { hint } from "../../../shared/strategy.js";
+import { bigWinExtraMs } from "../../../shared/wins.js";
 
 export const BJ_TIMING = {
   /** Betting countdown, started by the first chip placed. */
@@ -21,8 +30,10 @@ export const BJ_TIMING = {
   dealCardMs: 450,
   /** How long players get to take or decline insurance. */
   insuranceMs: 10_000,
-  /** Time each player gets per decision before auto-standing. */
+  /** Time each player gets per decision before auto-standing... */
   turnMs: 20_000,
+  /** ...times this when they're the only one at the table (nobody's waiting on them). */
+  soloTurnFactor: 3,
   /** Pause between dealer cards. */
   dealerStepMs: 900,
   /** How long results stay on the table before the next round: this for one player... */
@@ -38,6 +49,13 @@ export const BJ_TIMING = {
   /** Pause before a test bot makes each decision. */
   botActionMs: 800,
 };
+
+/**
+ * Table speed: how much the dealing, the dealer's draws, the pause after each round
+ * and the bots' moves are stretched (slower) or squeezed (faster). 3 is BJ_TIMING as is.
+ * Turn, betting and insurance timers aren't changed.
+ */
+export const SPEED_FACTOR: Record<Speed, number> = { 1: 1.8, 2: 1.35, 3: 1, 4: 0.6 };
 
 /** What each test bot bets per round. */
 const BOT_BET = 100;
@@ -57,7 +75,7 @@ interface Hooks {
  */
 export class BlackjackTable {
   readonly channel: string;
-  private game = new BlackjackGame(secureRandom);
+  private game: BlackjackGame;
 
   private timer: NodeJS.Timeout | null = null;
   private timerEnds = 0;
@@ -71,10 +89,11 @@ export class BlackjackTable {
 
   constructor(
     private io: Server,
-    readonly gameId: GameId,
+    readonly gameId: BlackjackVariantId,
     private hooks: Hooks,
   ) {
     this.channel = `table:${gameId}`;
+    this.game = new BlackjackGame(secureRandom, gameId);
   }
 
   // ---------- State out ----------
@@ -129,6 +148,8 @@ export class BlackjackTable {
     }
     const r = this.game.sit(user.id, name);
     if (typeof r === "string") return r;
+    // With company, the table plays at the normal pace.
+    if (this.humans().length > 1) this.game.speed = DEFAULT_SPEED;
     const grace = this.graceTimers.get(user.id);
     if (grace) clearTimeout(grace);
     this.graceTimers.delete(user.id);
@@ -149,8 +170,29 @@ export class BlackjackTable {
     this.hooks.onSeatsChanged();
   }
 
+  /** Seated people (not bots). */
+  private humans() {
+    return this.game.players().filter((s) => !s.bot);
+  }
+
+  /** Change the table's speed: only for someone playing alone (bots don't count). */
+  setSpeed(userId: number, level: unknown): string | null {
+    if (!SPEEDS.includes(level as Speed)) return "Unknown speed";
+    const humans = this.humans();
+    if (!humans.some((s) => s.userId === userId)) return "You're not seated";
+    if (humans.length > 1) return "Only a player alone at the table can change the speed";
+    this.game.speed = level as Speed;
+    this.broadcast();
+    return null;
+  }
+
+  /** A pause scaled to the table's speed. */
+  private paced(ms: number) {
+    return Math.round(ms * SPEED_FACTOR[this.game.speed]);
+  }
+
   // ---------- Test bots ----------
-  // Bots bet once a human starts betting and play like the dealer: hit below 17, else stand.
+  // Bots bet once a human starts betting and play basic strategy (never deviating for the count).
 
   addBot(): string | null {
     const taken = new Set(this.game.seats.map((s) => s?.username));
@@ -176,11 +218,26 @@ export class BlackjackTable {
   /** The rigs as they apply to one admin: their own endless pairs, and the table's Push 22. */
   rigsFor(userId: number) {
     const r = this.game.rigs;
-    return { unlimitedSplits: r.unlimitedSplits.includes(userId), push22: r.push22, dealerAce: r.dealerAce };
+    return {
+      unlimitedSplits: r.unlimitedSplits.includes(userId),
+      push22: r.push22,
+      dealerAce: r.dealerAce,
+      fixedCards: r.fixedCards[userId] ?? [null, null],
+      dealerUp: r.dealerUp,
+    };
   }
 
   /** Change the rigs. They take effect from the next deal. */
-  setRigs(userId: number, change: { unlimitedSplits?: unknown; push22?: unknown; dealerAce?: unknown }) {
+  setRigs(
+    userId: number,
+    change: {
+      unlimitedSplits?: unknown;
+      push22?: unknown;
+      dealerAce?: unknown;
+      fixedCards?: unknown;
+      dealerUp?: unknown;
+    },
+  ) {
     const r: TestRigs = this.game.rigs;
     if (typeof change.unlimitedSplits === "boolean") {
       r.unlimitedSplits = r.unlimitedSplits.filter((id) => id !== userId);
@@ -196,7 +253,31 @@ export class BlackjackTable {
       if (!ok.includes(change.dealerAce as DealerAceRig | null)) return "Unknown dealer Ace rig";
       r.dealerAce = change.dealerAce as DealerAceRig | null;
     }
+    const okRank = (x: unknown) => x === null || (RANKS as readonly unknown[]).includes(x);
+    if (change.dealerUp !== undefined) {
+      if (!okRank(change.dealerUp)) return "Unknown rank for the dealer's up card";
+      r.dealerUp = change.dealerUp as Rank | null;
+    }
+    if (change.fixedCards !== undefined) {
+      const fc = change.fixedCards;
+      if (!Array.isArray(fc) || fc.length !== 2 || !fc.every(okRank)) return "Fixed cards must be two ranks (or null)";
+      if (fc[0] === null && fc[1] === null) delete r.fixedCards[userId];
+      else r.fixedCards[userId] = fc as FixedCards;
+    }
     return null;
+  }
+
+  /** Admin testing: nudge the count up or down one (see BlackjackGame.adjustCount). */
+  adjustCount(dir: 1 | -1) {
+    const err = this.game.adjustCount(dir);
+    if (!err) this.broadcast();
+    return err;
+  }
+
+  /** Admin testing: a fresh shoe now. */
+  reshuffle() {
+    this.game.reshuffle();
+    this.broadcast();
   }
 
   private botsBet() {
@@ -216,9 +297,10 @@ export class BlackjackTable {
       const t = g.turn;
       const s = t ? g.seats[t.seat] : null;
       if (g.phase !== "playing" || !t || !s?.bot) return;
-      g.act(s.userId, handValue(s.hands[t.hand].cards).total < 17 ? "hit" : "stand");
+      const hand = s.hands[t.hand];
+      g.act(s.userId, hint(s, hand, g.dealer[0])?.action ?? "stand");
       this.update();
-    }, BJ_TIMING.botActionMs);
+    }, this.paced(BJ_TIMING.botActionMs));
   }
 
   /** All of a player's connections dropped: hold their seat for a little while. */
@@ -261,8 +343,8 @@ export class BlackjackTable {
   insure(userId: number, take: boolean) {
     return this.run(() => this.game.insure(userId, take));
   }
-  act(userId: number, action: Action) {
-    return this.run(() => this.game.act(userId, action));
+  act(userId: number, action: Action, aimedAt?: { hand: number; cards: number }) {
+    return this.run(() => this.game.act(userId, action, aimedAt));
   }
 
   private run(fn: () => string | null): string | null {
@@ -313,7 +395,8 @@ export class BlackjackTable {
         const key = g.turn ? `${g.turn.seat}:${g.turn.hand}:${g.seats[g.turn.seat]?.hands[g.turn.hand]?.cards.length}` : null;
         if (key !== this.turnKey) {
           this.turnKey = key;
-          this.setTimer(BJ_TIMING.turnMs, () => {
+          const alone = g.players().length === 1;
+          this.setTimer(BJ_TIMING.turnMs * (alone ? BJ_TIMING.soloTurnFactor : 1), () => {
             g.autoStand();
             this.update();
           });
@@ -335,10 +418,14 @@ export class BlackjackTable {
           this.hooks.onSettle(results);
           const players = Math.max(1, g.players().length);
           const pause =
-            BJ_TIMING.resultsMs +
-            (players - 1) * BJ_TIMING.resultsPerExtraPlayerMs +
-            (players === 1 ? BJ_TIMING.resultsSoloExtraMs : 0) +
-            (g.players().some((s) => s.coins > 0) ? BJ_TIMING.resultsCoinsExtraMs : 0);
+            this.paced(
+              BJ_TIMING.resultsMs +
+                (players - 1) * BJ_TIMING.resultsPerExtraPlayerMs +
+                (players === 1 ? BJ_TIMING.resultsSoloExtraMs : 0) +
+                (g.players().some((s) => s.coins > 0) ? BJ_TIMING.resultsCoinsExtraMs : 0),
+            ) +
+            // A win at 10 to 1 or better (2s more), or a jackpot at 30 to 1 (5s more).
+            bigWinExtraMs(wonBets(g.seats));
           this.setTimer(pause, () => {
             g.resetRound();
             this.update();
@@ -366,13 +453,13 @@ export class BlackjackTable {
       this.game.dealNext();
       if (this.game.phase === "dealing") {
         this.broadcast();
-        setTimeout(step, BJ_TIMING.dealCardMs);
+        setTimeout(step, this.paced(BJ_TIMING.dealCardMs));
       } else {
         this.dealing = false;
         this.update();
       }
     };
-    setTimeout(step, BJ_TIMING.dealCardMs);
+    setTimeout(step, this.paced(BJ_TIMING.dealCardMs));
   }
 
   /** Dealer reveals the hole card, then draws one card at a time so players can follow along. */
@@ -383,13 +470,13 @@ export class BlackjackTable {
       if (this.game.dealerNeedsCard()) {
         this.game.dealerDraw();
         this.broadcast();
-        setTimeout(step, BJ_TIMING.dealerStepMs);
+        setTimeout(step, this.paced(BJ_TIMING.dealerStepMs));
       } else {
         this.dealerRunning = false;
         this.game.settle();
         this.update();
       }
     };
-    setTimeout(step, BJ_TIMING.dealerStepMs);
+    setTimeout(step, this.paced(BJ_TIMING.dealerStepMs));
   }
 }

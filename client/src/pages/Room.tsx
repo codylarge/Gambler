@@ -38,7 +38,8 @@ function RoomHeader({ gameId, name, children }: { gameId: string; name: string; 
         <p className="text-sm uppercase tracking-[0.2em] text-gold-400/80">Public room</p>
         <h1 className="font-display text-4xl font-extrabold">{name}</h1>
       </div>
-      <div className="flex flex-wrap gap-3">
+      {/* On phones the buttons share the full width, side by side; from sm up they sit at the right. */}
+      <div className="flex w-full gap-3 *:flex-1 *:text-center sm:w-auto sm:*:flex-none">
         <Link
           to={`/table/${gameId}/solo`}
           className="rounded-lg border border-gold-500/50 px-5 py-2.5 font-semibold text-gold-300 transition hover:bg-gold-400 hover:text-felt-950"

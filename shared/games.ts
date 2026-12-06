@@ -2,7 +2,7 @@
 // and the server (to know which public tables exist).
 export const GAMES = [
   { id: "free-bet", name: "Free Bet", live: true },
-  { id: "trilux", name: "Trilux", live: false },
+  { id: "trilux", name: "Trilux", live: true },
   { id: "pai-gow", name: "Pai Gow", live: false },
   { id: "baccarat", name: "Baccarat", live: false },
   { id: "craps", name: "Craps", live: false },

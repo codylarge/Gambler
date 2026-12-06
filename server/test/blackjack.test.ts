@@ -7,6 +7,7 @@ import {
   availableActions,
   BlackjackGame,
   handValue,
+  hiLo,
   isBlackjack,
   isFreeDouble,
   isFreeSplit,
@@ -14,6 +15,8 @@ import {
   push22Kind,
   type Card,
   type Hand,
+  triluxKind,
+  type BlackjackVariantId,
 } from "../../shared/blackjack.js";
 
 // ---------- Helpers ----------
@@ -37,8 +40,8 @@ function stack(g: BlackjackGame, order: string[]) {
 }
 
 /** A table with these players seated, each with a main bet. */
-function table(players: number[], bet = 100) {
-  const g = new BlackjackGame();
+function table(players: number[], bet = 100, variant: BlackjackVariantId = "free-bet") {
+  const g = new BlackjackGame(Math.random, variant);
   for (const u of players) {
     g.sit(u, `p${u}`);
     g.addBet(u, bet);
@@ -377,10 +380,10 @@ describe("Push 22", () => {
     assert.equal(push22Kind(cards("Ah", "5h", "6h", "Kh")), "suited");
   });
 
-  test("suited pays 50:1, same colour 20:1, other 8:1", () => {
+  test("suited pays 50:1, same colour 21:1, other 8:1", () => {
     for (const [dealer, pays] of [
       [["6h", "6h", "Kh"], 500],
-      [["6c", "6s", "Kc"], 200],
+      [["6c", "6s", "Kc"], 210],
       [["6h", "6s", "Kh"], 80],
     ] as const) {
       const g = table([1]);
@@ -425,10 +428,10 @@ describe("Push 22", () => {
     const s = g.seats[0]!;
     assert.equal(s.sides.potOfGold.net, -25);
     assert.equal(s.hands[0].result, "push");
-    assert.equal(s.roundNet, 200 - 25);
+    assert.equal(s.roundNet, 210 - 25);
     g.resetRound();
     assert.equal(g.repeatBet(1), null);
-    assert.deepEqual(s.bets, { push22: 10, main: 100, potOfGold: 25 });
+    assert.deepEqual(s.bets, { push22: 10, main: 100, potOfGold: 25, trilux: 0 });
     assert.ok(s.ready, "repeat also deals");
     assert.ok(g.allReady());
   });
@@ -598,7 +601,7 @@ describe("undo", () => {
     g.addBet(1, 100);
     g.addBet(1, 10, "potOfGold");
     g.clearBet(1);
-    assert.deepEqual(g.seats[0]!.bets, { push22: 0, main: 0, potOfGold: 0 });
+    assert.deepEqual(g.seats[0]!.bets, { push22: 0, main: 0, potOfGold: 0, trilux: 0 });
   });
 });
 
@@ -725,4 +728,209 @@ test("fuzz: 20,000 rounds of random play at a full table", () => {
     g.resetRound();
   }
   assert.ok(rounds > 19_000, `${rounds} rounds settled`);
+});
+
+describe("card counting", () => {
+  test("Hi-Lo values", () => {
+    for (const c of ["2h", "3c", "4d", "5s", "6h"]) assert.equal(hiLo(card(c)), 1);
+    for (const c of ["7h", "8c", "9d"]) assert.equal(hiLo(card(c)), 0);
+    for (const c of ["10h", "Jc", "Qd", "Ks", "Ah"]) assert.equal(hiLo(card(c)), -1);
+  });
+
+  test("a fresh shoe: 6 decks, count 0", () => {
+    assert.deepEqual(new BlackjackGame().view().shoe, { decksLeft: 6, cardsLeft: 312, runningCount: 0, trueCount: 0 });
+  });
+
+  test("counts cards as they're seen; the hole card only once it's turned over", () => {
+    const g = table([1]);
+    stack(g, ["5h", "Kc", "6d", "3s", "10h", "9c"]);
+    g.startRound();
+    g.dealNext(); // 5
+    assert.equal(g.view().shoe.runningCount, 1);
+    g.dealAll(); // K up, 6, hole 3
+    assert.equal(g.view().shoe.runningCount, 1, "5 + K + 6, hole not counted yet");
+    g.act(1, "hit"); // 10: 21, dealer's turn, hole turned over
+    assert.equal(g.view().shoe.runningCount, 1, "+10 -1, hole 3 +1");
+    playOut(g); // 9
+    assert.equal(g.view().shoe.runningCount, 1);
+  });
+
+  test("true count is per half-deck left", () => {
+    const g = new BlackjackGame();
+    const internals = g as unknown as { shoe: Card[]; runningCount: number };
+    internals.shoe = internals.shoe.slice(0, 130); // 2.5 decks
+    internals.runningCount = 7;
+    assert.deepEqual(g.view().shoe, { decksLeft: 2.5, cardsLeft: 130, runningCount: 7, trueCount: 2.8 });
+    internals.shoe = internals.shoe.slice(0, 90); // 1.73 -> 1.5 decks
+    internals.runningCount = -4;
+    assert.deepEqual(g.view().shoe, { decksLeft: 1.5, cardsLeft: 90, runningCount: -4, trueCount: -2.7 });
+  });
+
+  test("reshuffles between rounds once past the cut card, and the count starts over", () => {
+    const g = table([1]);
+    deal(g);
+    while (g.phase === "playing") g.act(1, "stand");
+    playOut(g);
+    const internals = g as unknown as { shoe: Card[]; runningCount: number };
+    internals.shoe = internals.shoe.slice(0, 60);
+    internals.runningCount = 5;
+    g.resetRound();
+    assert.deepEqual(g.view().shoe, { decksLeft: 6, cardsLeft: 312, runningCount: 0, trueCount: 0 });
+  });
+
+  test("admin count nudge takes low/high cards from the bottom, so the deal doesn't change", () => {
+    const g = table([1]);
+    stack(g, ["10h", "3c", "9d", "7h", "Kc", "5s", "8c", "2d"]);
+    assert.equal(g.adjustCount(1), null); // the 2 (bottom card)
+    assert.equal(g.adjustCount(1), null); // then the 5
+    assert.equal(g.adjustCount(-1), null); // then the K
+    assert.equal(g.view().shoe.runningCount, 1);
+    deal(g);
+    assert.deepEqual(g.seats[0]!.hands[0].cards, cards("10h", "9d"));
+    assert.deepEqual(g.dealer, cards("3c", "7h"));
+    assert.equal(g.adjustCount(-1), "No high cards left in the shoe");
+  });
+
+  test("admin reshuffle: a full shoe and the count back to 0", () => {
+    const g = table([1]);
+    deal(g);
+    g.adjustCount(1);
+    g.reshuffle();
+    assert.deepEqual(g.view().shoe, { decksLeft: 6, cardsLeft: 312, runningCount: 0, trueCount: 0 });
+  });
+
+  test("over a whole shoe the count comes back to 0", () => {
+    const g = new BlackjackGame();
+    const internals = g as unknown as { draw(): Card; runningCount: number };
+    for (let i = 0; i < 312; i++) internals.draw();
+    assert.equal(internals.runningCount, 0);
+  });
+});
+
+describe("fixed cards rig", () => {
+  test("deals the chosen ranks without touching the shoe or the count", () => {
+    const g = table([1, 2]);
+    stack(g, ["9c", "8d", "7s", "2h", "3c", "4d", "Kh", "Qs"]);
+    g.rigs.fixedCards[1] = ["A", "6"];
+    deal(g);
+    const mine = g.seats[0]!.hands[0].cards.map((c) => c.rank);
+    assert.deepEqual(mine, ["A", "6"]);
+    // Everyone else gets exactly what the shoe had for them: player 2's first card is
+    // the shoe's first card, as if player 1's cards had never been drawn.
+    assert.deepEqual(g.seats[1]!.hands[0].cards, cards("9c", "7s"));
+    assert.deepEqual(g.dealer, cards("8d", "2h"));
+    assert.equal(g.view().shoe.cardsLeft, 4);
+    assert.equal(g.view().shoe.runningCount, 0, "9, 8, 7 count 0; the made-up cards aren't counted, hole hidden");
+  });
+
+  test("dealer up card: made up, the rest dealt from the shoe as before", () => {
+    const g = table([1]);
+    stack(g, ["9c", "8d", "7s", "2h", "Kh"]);
+    g.rigs.dealerUp = "6";
+    deal(g);
+    assert.equal(g.dealer[0].rank, "6");
+    // The player's cards are the shoe's first two; the hole card is the shoe's third.
+    assert.deepEqual(g.seats[0]!.hands[0].cards, cards("9c", "8d"));
+    assert.deepEqual(g.dealer[1], card("7s"));
+    assert.equal(g.view().shoe.cardsLeft, 2);
+  });
+
+  test("one card fixed, the other dealt", () => {
+    const g = table([1]);
+    stack(g, ["5c", "Kd", "9s"]);
+    g.rigs.fixedCards[1] = [null, "A"];
+    deal(g);
+    assert.deepEqual(g.seats[0]!.hands[0].cards.map((c) => c.rank), ["5", "A"]);
+    assert.deepEqual(g.dealer, cards("Kd", "9s"));
+  });
+});
+
+describe("stale actions", () => {
+  test("a double-clicked Stand doesn't spill onto the next split hand", () => {
+    const g = table([1]);
+    stack(g, ["3h", "9c", "3d", "7s", "10c", "7d"]);
+    deal(g);
+    g.act(1, "split", { hand: 0, cards: 2 });
+    g.act(1, "hit", { hand: 0, cards: 1 }); // 3 + 10
+    g.act(1, "hit", { hand: 0, cards: 2 }); // + 7 = 20
+    assert.equal(g.act(1, "stand", { hand: 0, cards: 3 }), null);
+    assert.deepEqual(g.turn, { seat: 0, hand: 1 });
+    // The second click of the double-click, still aimed at the first hand.
+    assert.equal(g.act(1, "stand", { hand: 0, cards: 3 }), null);
+    assert.deepEqual(g.turn, { seat: 0, hand: 1 }, "the other 3 still gets played");
+    assert.equal(g.seats[0]!.hands[1].done, false);
+  });
+
+  test("a double-clicked Hit doesn't take a second card", () => {
+    const g = table([1]);
+    stack(g, ["5h", "9c", "4d", "7s", "2c", "3d"]);
+    deal(g);
+    g.act(1, "hit", { hand: 0, cards: 2 });
+    g.act(1, "hit", { hand: 0, cards: 2 });
+    assert.equal(g.seats[0]!.hands[0].cards.length, 3);
+  });
+});
+
+describe("Trilux (plain blackjack)", () => {
+  test("a dealer 22 is a bust: standing hands win", () => {
+    const g = table([1], 100, "trilux");
+    stack(g, ["10c", "6h", "8c", "6s", "Kd"]);
+    deal(g);
+    g.act(1, "stand");
+    playOut(g);
+    assert.equal(handValue(g.dealer).total, 22);
+    assert.equal(g.seats[0]!.hands[0].result, "win");
+    assert.equal(g.seats[0]!.roundNet, 100);
+  });
+
+  test("doubles and splits are paid by the player, with no coins", () => {
+    const g = table([1], 100, "trilux");
+    stack(g, ["6c", "10h", "5c", "7s", "9d"]);
+    deal(g);
+    g.act(1, "double");
+    const h = g.seats[0]!.hands[0];
+    assert.deepEqual([h.bet, h.freeBet, g.seats[0]!.coins], [200, 0, 0]);
+    const s = table([2], 100, "trilux");
+    stack(s, ["8c", "10h", "8d", "7s"]);
+    deal(s);
+    s.act(2, "split");
+    assert.deepEqual(s.seats[0]!.hands.map((x) => [x.bet, x.freeBet]), [[100, 0], [100, 0]]);
+  });
+
+  test("only the Trilux Bonus side bet", () => {
+    const g = table([1], 100, "trilux");
+    assert.match(g.addBet(1, 10, "push22") ?? "", /isn't offered/);
+    assert.equal(g.addBet(1, 10, "trilux"), null);
+    assert.match(table([2]).addBet(2, 10, "trilux") ?? "", /isn't offered/, "not at Free Bet");
+    assert.equal(g.view().variant, "trilux");
+  });
+
+  test("Trilux hands: two player cards and the dealer's up card", () => {
+    const k = (...cs: string[]) => triluxKind(cards(...cs));
+    assert.equal(k("Ah", "Kh", "Qh"), "miniRoyal");
+    assert.equal(k("Ah", "Kc", "Qh"), "straight", "Q-K-A unsuited");
+    assert.equal(k("Ah", "2h", "3h"), "straightFlush", "aces play low too");
+    assert.equal(k("9s", "Js", "10s"), "straightFlush");
+    assert.equal(k("7c", "7d", "7c"), "trips");
+    assert.equal(k("Kd", "Ac", "2s"), null, "no wrapping round the ace");
+    assert.equal(k("2d", "9d", "Kd"), "flush");
+    assert.equal(k("2d", "9c", "Kd"), null);
+  });
+
+  test("the Trilux Bonus is paid as soon as the cards are out", () => {
+    const g = table([1], 100, "trilux");
+    g.addBet(1, 10, "trilux");
+    // Player 9h, 10h; dealer up Jh: a straight flush (35 to 1).
+    stack(g, ["9h", "Jh", "10h", "7s", "8c"]);
+    deal(g);
+    assert.equal(g.seats[0]!.sides.trilux.net, 350);
+    g.act(1, "stand");
+    playOut(g);
+    assert.equal(g.seats[0]!.roundNet, 350 + 100, "19 beats the dealer's 17");
+    const l = table([2], 100, "trilux");
+    l.addBet(2, 10, "trilux");
+    stack(l, ["9h", "2c", "10s", "7s", "8c"]);
+    deal(l);
+    assert.equal(l.seats[0]!.sides.trilux.net, -10);
+  });
 });

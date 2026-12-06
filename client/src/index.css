@@ -29,6 +29,22 @@
   }
 }
 
+/* The table being shown: its colours (client/src/tableTheme.ts sets these per table).
+   "inline" so each element picks up the nearest table's values. */
+@theme inline {
+  --color-primary: var(--table-primary);
+  --color-secondary: var(--table-secondary);
+  --color-tertiary: var(--table-tertiary);
+  --color-on-primary: var(--table-on-primary);
+}
+:root {
+  --table-primary: #e6c46a;
+  --table-secondary: #f3dc9a;
+  --table-tertiary: #ffffff;
+  --table-on-primary: #3d2600;
+  --table-print-opacity: 0.5;
+}
+
 body {
   @apply bg-felt-950 text-stone-100 font-sans antialiased;
   background-image:
@@ -61,6 +77,20 @@ body {
   }
 }
 
+/* Free split: the same pulse in light blue. */
+.free-glow-blue {
+  animation: free-glow-blue 1.3s ease-in-out infinite;
+}
+@keyframes free-glow-blue {
+  0%,
+  100% {
+    box-shadow: 0 0 6px 1px rgb(96 190 255 / 0.55), 0 0 0 2px rgb(186 230 253 / 0.9);
+  }
+  50% {
+    box-shadow: 0 0 22px 6px rgb(96 190 255 / 0.85), 0 0 0 2px rgb(240 249 255 / 1);
+  }
+}
+
 /* The blackjack table's lettering. The font has no "·", "…" or dashes, so
    those few characters fall back to the regular UI font. */
 @font-face {
@@ -72,8 +102,9 @@ body {
 .bj-table * {
   font-family: "GM Hightop", var(--font-sans);
 }
-/* Small print on the table that stays in the regular UI font. */
-.bj-table .bj-plain {
+/* Small print on the table that stays in the regular UI font (and everything inside it). */
+.bj-table .bj-plain,
+.bj-table .bj-plain * {
   font-family: var(--font-sans);
 }
 

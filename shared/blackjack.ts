@@ -2,6 +2,8 @@
 // The server wraps it for multiplayer tables, and solo mode can run the same
 // engine in the browser later.
 
+import type { WonBet } from "./wins";
+
 export const SUITS = ["clubs", "diamonds", "hearts", "spades"] as const;
 export const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"] as const;
 export type Suit = (typeof SUITS)[number];
@@ -20,8 +22,8 @@ export const BJ_RULES = {
   maxBet: 5000,
   /** Blackjack pays 3:2. */
   blackjackPayout: 1.5,
-  /** false = dealer stands on all 17s. */
-  dealerHitsSoft17: false,
+  /** The dealer hits soft 17 (false = stands on all 17s). */
+  dealerHitsSoft17: true,
   /** Max hands a player can have after splitting. */
   maxHands: 4,
   /** Largest bet on each side bet spot. */
@@ -32,7 +34,7 @@ export const BJ_RULES = {
  * Push 22: wins when the dealer busts with exactly 22. Only the dealer's cards
  * count: all one suit, all one colour, or anything else.
  */
-export const PUSH22_PAYS = { suited: 50, colored: 20, other: 8 } as const;
+export const PUSH22_PAYS = { suited: 50, colored: 21, other: 8 } as const;
 export type Push22Kind = keyof typeof PUSH22_PAYS;
 
 /** Pot of Gold: paid by how many Free Bets the player ends up with (5 or more pays the top line). */
@@ -53,7 +55,66 @@ export function potOfGoldPays(coins: number): number {
   return POT_OF_GOLD_PAYS[Math.min(coins, MAX_COINS) - 1].pays;
 }
 
+// ---------- Trilux Bonus ----------
+// A three-card poker hand from the player's first two cards and the dealer's up card.
+
+export const TRILUX_PAYS = { miniRoyal: 100, straightFlush: 35, trips: 33, straight: 10, flush: 5 } as const;
+export type TriluxKind = keyof typeof TRILUX_PAYS;
+export const TRILUX_NAMES: Record<TriluxKind, string> = {
+  miniRoyal: "Mini Royal",
+  straightFlush: "Straight Flush",
+  trips: "3 of a Kind",
+  straight: "Straight",
+  flush: "Flush",
+};
+
+/** The best Trilux hand in three cards, or null. Aces count high or low (A-2-3, Q-K-A). */
+export function triluxKind(cards: Card[]): TriluxKind | null {
+  if (cards.length !== 3) return null;
+  const order = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+  const r = cards.map((c) => order.indexOf(c.rank)).sort((a, b) => a - b);
+  const flush = cards.every((c) => c.suit === cards[0].suit);
+  const trips = r[0] === r[2];
+  const ace = r[0] === 0;
+  const royal = ace && r[1] === 11 && r[2] === 12; // A, Q, K
+  const straight = royal || (r[1] === r[0] + 1 && r[2] === r[1] + 1);
+  if (royal && flush) return "miniRoyal";
+  if (straight && flush) return "straightFlush";
+  if (trips) return "trips";
+  if (straight) return "straight";
+  if (flush) return "flush";
+  return null;
+}
+
 const isRed = (c: Card) => c.suit === "hearts" || c.suit === "diamonds";
+
+/** Each side bet's best odds (its top pay line): winning at these is a jackpot. */
+export const SIDE_BET_TOP_PAYS: Record<SideBet, number> = {
+  push22: Math.max(...Object.values(PUSH22_PAYS)),
+  potOfGold: potOfGoldPays(MAX_COINS),
+  trilux: Math.max(...Object.values(TRILUX_PAYS)),
+};
+
+/**
+ * This round's settled bets, each on its own, for the big-win rules (shared/wins.ts).
+ * Hands are paid evens (or 3 to 2), so in practice it's the side bets that count.
+ */
+export function wonBets(seats: (Seat | null)[]): WonBet[] {
+  const out: WonBet[] = [];
+  for (const s of seats) {
+    if (!s || s.roundNet == null) continue;
+    const add = (bet: number, net: number | null, top = false) => {
+      if (bet > 0 && net != null) out.push({ userId: s.userId, username: s.username, bet, net, top });
+    };
+    for (const h of s.hands) add(h.bet + h.freeBet, h.net);
+    for (const side of SIDE_BETS) {
+      const { bet, net } = s.sides[side];
+      add(bet, net, net === bet * SIDE_BET_TOP_PAYS[side]);
+    }
+    if (s.insurance) add(s.insurance.bet, s.insurance.net);
+  }
+  return out;
+}
 
 /** How the dealer's 22 qualifies for Push 22, or null if the dealer didn't end on 22. */
 export function push22Kind(dealer: Card[]): Push22Kind | null {
@@ -78,17 +139,31 @@ export interface TestRigs {
   push22: Push22Rig | null;
   /** Dealer shows an Ace every round (null = off). The Push 22 rig wins if both are on. */
   dealerAce: DealerAceRig | null;
+  /**
+   * Players' first two cards, chosen by rank (null = dealt normally). These cards are
+   * made up (random suit), not taken from the shoe: the shoe, its order and the count
+   * are untouched. Keyed by user id.
+   */
+  fixedCards: Record<number, FixedCards>;
+  /**
+   * The dealer's up card, by rank (null = off). Made up like fixedCards, so the shoe
+   * is untouched. The Push 22 and dealer Ace rigs win if they're on too.
+   */
+  dealerUp: Rank | null;
 }
 
+/** Ranks for a player's first and second card (null = dealt normally). */
+export type FixedCards = [Rank | null, Rank | null];
+
 /** The betting spots in front of each seat, left to right as the player sees them. */
-export const BET_SPOTS = ["push22", "main", "potOfGold"] as const;
+export const BET_SPOTS = ["push22", "main", "potOfGold", "trilux"] as const;
 export type BetSpot = (typeof BET_SPOTS)[number];
 export type SideBet = Exclude<BetSpot, "main">;
-export const SIDE_BETS: SideBet[] = ["push22", "potOfGold"];
+export const SIDE_BETS: SideBet[] = ["push22", "potOfGold", "trilux"];
 export type Bets = Record<BetSpot, number>;
 
-export const noBets = (): Bets => ({ push22: 0, main: 0, potOfGold: 0 });
-export const betTotal = (b: Bets) => b.push22 + b.main + b.potOfGold;
+export const noBets = (): Bets => ({ push22: 0, main: 0, potOfGold: 0, trilux: 0 });
+export const betTotal = (b: Bets) => b.push22 + b.main + b.potOfGold + b.trilux;
 export const spotMax = (spot: BetSpot) => (spot === "main" ? BJ_RULES.maxBet : BJ_RULES.sideBetMax);
 
 export interface SideBetState {
@@ -175,6 +250,29 @@ export interface BlackjackView {
   dealerTotal: number | null;
   turn: { seat: number; hand: number } | null;
   timer: { remainingMs: number; totalMs: number } | null;
+  shoe: ShoeInfo;
+  /** Which table this is (its rules and side bets). */
+  variant: BlackjackVariantId;
+  /** How fast the table plays (the server sets the pace; see SPEEDS). */
+  speed: Speed;
+}
+
+/** What a player at the table can see of the shoe: how much is left, and the Hi-Lo count. */
+export interface ShoeInfo {
+  /** Decks left in the shoe, to the nearest half deck (as judged from the discard tray). */
+  decksLeft: number;
+  /** Exact cards left in the shoe (for the deck icons, which fade card by card). */
+  cardsLeft: number;
+  /** Hi-Lo running count of every card seen since the shuffle. */
+  runningCount: number;
+  /** Running count per deck left (one decimal). */
+  trueCount: number;
+}
+
+/** Hi-Lo: low cards (2-6) leaving the shoe help the player (+1), tens and aces hurt (-1). */
+export function hiLo(c: Card): number {
+  const p = cardPoints(c);
+  return p <= 6 ? 1 : p >= 10 ? -1 : 0;
 }
 
 export interface RoundResult {
@@ -214,6 +312,38 @@ export function isNatural(hand: Hand) {
   return !hand.fromSplit && isBlackjack(hand.cards);
 }
 
+/** How fast the table plays: 1 (slowest) to 4 (fastest). 3 is the normal pace. */
+export const SPEEDS = [1, 2, 3, 4] as const;
+export type Speed = (typeof SPEEDS)[number];
+export const DEFAULT_SPEED: Speed = 3;
+
+/** The blackjack tables: Free Bet, and plain blackjack at Trilux (for now). */
+export type BlackjackVariantId = "free-bet" | "trilux";
+export interface BlackjackVariant {
+  /** Free doubles and splits, and a dealer 22 pushes every hand still standing. */
+  freeBet: boolean;
+  /** The side bets offered. */
+  sideBets: SideBet[];
+  /** The rules printed across the felt. */
+  print: string;
+  /** The pay tables printed either side of the dealer. */
+  odds: [SideBet, SideBet] | null;
+}
+export const BJ_VARIANTS: Record<BlackjackVariantId, BlackjackVariant> = {
+  "free-bet": {
+    freeBet: true,
+    sideBets: ["push22", "potOfGold"],
+    print: "Dealer hits soft 17 and will push with a total of 22",
+    odds: ["push22", "potOfGold"],
+  },
+  trilux: {
+    freeBet: false,
+    sideBets: ["trilux"],
+    print: "Blackjack pays 3 to 2 · Dealer must hit soft 17",
+    odds: ["trilux", "trilux"],
+  },
+};
+
 /** Free double: any two-card hard 9, 10 or 11. */
 export function isFreeDouble(hand: Hand | undefined) {
   if (!hand || hand.cards.length !== 2 || hand.splitAces) return false;
@@ -249,6 +379,7 @@ export function availableActions(seat: Seat | null | undefined, hand: Hand | und
 const noSides = (): Record<SideBet, SideBetState> => ({
   push22: { bet: 0, net: null },
   potOfGold: { bet: 0, net: null },
+  trilux: { bet: 0, net: null },
 });
 
 function newHand(bet: number, extra: Partial<Hand> = {}): Hand {
@@ -277,9 +408,13 @@ export class BlackjackGame {
 
   private shoe: Card[] = [];
   private readonly shoeSize = BJ_RULES.decks * 52;
+  /** Hi-Lo count of every card dealt off the shoe since the last shuffle (hole card included). */
+  private runningCount = 0;
+  /** Whether the dealer's hole card came off this shoe (and so is in runningCount). */
+  private holeFromShoe = false;
 
   /** Testing rigs, set by an admin. They take effect from the next deal. */
-  rigs: TestRigs = { unlimitedSplits: [], push22: null, dealerAce: null };
+  rigs: TestRigs = { unlimitedSplits: [], push22: null, dealerAce: null, fixedCards: {}, dealerUp: null };
   /** This round's rigged rank for each unlimited-splits player. */
   private rigRanks = new Map<number, Rank>();
   /** This round's rigged dealer cards, dealt in order. */
@@ -295,11 +430,19 @@ export class BlackjackGame {
 
   private history(userId: number) {
     let h = this.betHistory.get(userId);
-    if (!h) this.betHistory.set(userId, (h = { spots: { push22: [], main: [], potOfGold: [] }, order: [] }));
+    if (!h) this.betHistory.set(userId, (h = { spots: { push22: [], main: [], potOfGold: [], trilux: [] }, order: [] }));
     return h;
   }
 
-  constructor(private random: () => number = Math.random) {
+  private readonly rules: BlackjackVariant;
+  /** The table's pace, kept here so it's sent with the rest of the table. */
+  speed: Speed = DEFAULT_SPEED;
+
+  constructor(
+    private random: () => number = Math.random,
+    readonly variant: BlackjackVariantId = "free-bet",
+  ) {
+    this.rules = BJ_VARIANTS[variant];
     this.shuffle();
   }
 
@@ -312,11 +455,43 @@ export class BlackjackGame {
       [shoe[i], shoe[j]] = [shoe[j], shoe[i]];
     }
     this.shoe = shoe;
+    this.runningCount = 0;
+    this.holeFromShoe = false;
+  }
+
+  /**
+   * Testing (admin): move the count one step by taking a low card (2-6, +1) or high
+   * card (10-A, -1) out of the shoe, as if it had been dealt. It comes from the
+   * bottom of the shoe (mostly past the cut card), so the cards about to be dealt
+   * don't change: only the count does.
+   */
+  adjustCount(dir: 1 | -1): string | null {
+    // The shoe deals from the end of the array, so its bottom is the start.
+    for (let i = 0; i < this.shoe.length; i++) {
+      if (hiLo(this.shoe[i]) === dir) {
+        this.shoe.splice(i, 1);
+        this.runningCount += dir;
+        return null;
+      }
+    }
+    return `No ${dir > 0 ? "low" : "high"} cards left in the shoe`;
+  }
+
+  /** Testing (admin): a fresh shuffled shoe right now, count back to 0. Cards on the table stay. */
+  reshuffle() {
+    this.shuffle();
+  }
+
+  /** Reshuffle once the shoe is dealt down to the cut card. */
+  private shuffleIfDue() {
+    if (this.shoe.length < this.shoeSize * (1 - BJ_RULES.penetration)) this.shuffle();
   }
 
   private draw(): Card {
     if (this.shoe.length === 0) this.shuffle();
-    return this.shoe.pop()!;
+    const c = this.shoe.pop()!;
+    this.runningCount += hiLo(c);
+    return c;
   }
 
   private randomSuit(from: readonly Suit[] = SUITS): Suit {
@@ -331,7 +506,11 @@ export class BlackjackGame {
 
   /** A card for the dealer: the rigged 22 if there is one, else off the shoe. */
   private drawDealer(): Card {
-    return this.rigDealer.shift() ?? this.draw();
+    const up = this.dealer.length === 0 && this.rigs.dealerUp;
+    const rigged = this.rigDealer.shift() ?? (up ? { rank: up, suit: this.randomSuit() } : undefined);
+    const c = rigged ?? this.draw();
+    if (this.dealer.length === 1) this.holeFromShoe = !rigged; // after draw(): a reshuffle there clears it
+    return c;
   }
 
   /**
@@ -448,6 +627,7 @@ export class BlackjackGame {
     const s = this.bettingSeat(userId);
     if (typeof s === "string") return s;
     if (!BET_SPOTS.includes(spot)) return "Invalid bet spot";
+    if (spot !== "main" && !this.rules.sideBets.includes(spot)) return "That side bet isn't offered at this table";
     if (!Number.isInteger(amount) || amount <= 0) return "Invalid bet";
     // Going over the limit bets up to the limit; only a spot already at the max refuses.
     const max = spotMax(spot);
@@ -539,7 +719,7 @@ export class BlackjackGame {
       return false;
     }
 
-    if (this.shoe.length < this.shoeSize * (1 - BJ_RULES.penetration)) this.shuffle();
+    this.shuffleIfDue();
 
     for (const s of this.seats) {
       if (!s) continue;
@@ -597,7 +777,12 @@ export class BlackjackGame {
     if (to === "dealer") this.dealer.push(this.drawDealer());
     else if (to !== undefined) {
       const s = this.seats[to];
-      if (s?.hands.length) s.hands[0].cards.push(this.drawFor(s));
+      if (s?.hands.length) {
+        const cards = s.hands[0].cards;
+        // A rigged first or second card is made up rather than dealt, so the shoe is untouched.
+        const fixed = this.rigs.fixedCards[s.userId]?.[cards.length];
+        cards.push(fixed ? { rank: fixed, suit: this.randomSuit() } : this.drawFor(s));
+      }
     }
     if (this.dealQueue.length === 0) this.finishDeal();
   }
@@ -609,6 +794,13 @@ export class BlackjackGame {
 
   /** All cards are out: offer insurance if the dealer shows an Ace, else peek and play. */
   private finishDeal() {
+    // The Trilux Bonus is decided by the opening cards, so it's paid (or lost) right away.
+    for (const s of this.seats) {
+      const t = s?.sides.trilux;
+      if (!s || !t?.bet || !s.hands.length) continue;
+      const kind = triluxKind([...s.hands[0].cards, this.dealer[0]]);
+      t.net = kind ? t.bet * TRILUX_PAYS[kind] : -t.bet;
+    }
     // Dealer shows an Ace: everyone in the hand is offered insurance before the peek.
     if (this.dealer[0].rank === "A") {
       this.phase = "insurance";
@@ -675,10 +867,19 @@ export class BlackjackGame {
     this.holeHidden = false;
   }
 
-  act(userId: number, action: Action): string | null {
+  /**
+   * `aimedAt` is the hand the player was looking at when they acted (its index and
+   * card count). If the turn has moved on since, say a double-clicked Stand whose
+   * second click lands after the first moved play to the next hand, the action is
+   * dropped instead of being applied to a hand the player hasn't seen yet.
+   */
+  act(userId: number, action: Action, aimedAt?: { hand: number; cards: number }): string | null {
     if (this.phase !== "playing" || !this.turn) return "It's not your turn";
     const s = this.seats[this.turn.seat];
     if (!s || s.userId !== userId) return "It's not your turn";
+    if (aimedAt && (aimedAt.hand !== this.turn.hand || aimedAt.cards !== s.hands[this.turn.hand]?.cards.length)) {
+      return null; // stale: meant for a hand that's already been played
+    }
     const h = s.hands[this.turn.hand];
     if (!availableActions(s, h).includes(action)) return "You can't do that right now";
 
@@ -695,7 +896,7 @@ export class BlackjackGame {
         // Doubling matches what's riding on the hand. A free double is the house's
         // money and earns a Pot of Gold coin; otherwise the player pays.
         const wager = h.bet + h.freeBet;
-        if (isFreeDouble(h)) {
+        if (this.rules.freeBet && isFreeDouble(h)) {
           h.freeBet += wager;
           this.addCoin(s);
         } else {
@@ -714,7 +915,7 @@ export class BlackjackGame {
         // splitting 10-values costs the player a matching bet.
         const aces = h.cards[0].rank === "A";
         const wager = h.bet + h.freeBet;
-        const free = isFreeSplit(h);
+        const free = this.rules.freeBet && isFreeSplit(h);
         const second = newHand(free ? 0 : wager, {
           freeBet: free ? wager : 0,
           fromSplit: true,
@@ -783,7 +984,7 @@ export class BlackjackGame {
         else if (natural && !dealerBJ) r = "blackjack";
         else if (dealerBJ) r = natural ? "push" : "lose";
         // Free Bet's catch: a dealer 22 pushes every hand still standing (blackjacks are paid above).
-        else if (dealerTotal === 22) r = "push";
+        else if (dealerTotal === 22 && this.rules.freeBet) r = "push";
         else if (dealerTotal > 21 || total > dealerTotal) r = "win";
         else if (total === dealerTotal) r = "push";
         else r = "lose";
@@ -852,6 +1053,8 @@ export class BlackjackGame {
     this.dealer = [];
     this.turn = null;
     this.holeHidden = true;
+    // Shuffle between rounds, so the count shown while betting is the one the next deal uses.
+    this.shuffleIfDue();
     this.phase = this.players().some((s) => betTotal(s.bets) > 0) ? "betting" : "waiting";
   }
 
@@ -866,6 +1069,18 @@ export class BlackjackGame {
       dealerTotal: shown ? handValue(shown).total : null,
       turn: this.turn,
       timer,
+      shoe: this.shoeInfo(hidden),
+      variant: this.variant,
+      speed: this.speed,
     };
+  }
+
+  private shoeInfo(holeHidden: boolean): ShoeInfo {
+    // The hole card is counted once it's turned over, not before.
+    const runningCount =
+      this.runningCount - (holeHidden && this.holeFromShoe && this.dealer[1] ? hiLo(this.dealer[1]) : 0);
+    const decksLeft = Math.round(this.shoe.length / 26) / 2;
+    const trueCount = Math.round((runningCount / Math.max(0.5, decksLeft)) * 10) / 10;
+    return { decksLeft, cardsLeft: this.shoe.length, runningCount, trueCount: trueCount || 0 };
   }
 }

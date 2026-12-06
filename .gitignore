@@ -5,3 +5,4 @@ server/data/*.db-*
 .env
 server/data/.session-secret
 *~
+*.tsbuildinfo
