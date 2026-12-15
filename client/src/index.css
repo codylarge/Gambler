@@ -3,6 +3,8 @@
 @theme {
   --font-display: "Playfair Display", serif;
   --font-sans: "Inter", system-ui, sans-serif;
+  /* The cursive font (Kaushan Script, loaded in index.html). Not used yet: class `font-script`. */
+  --font-script: "Kaushan Script", cursive;
 
   --color-felt-950: #04190f;
   --color-felt-900: #072a19;
@@ -108,6 +110,31 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Pai Gow: the round's starting number, flashed in the middle of the table as the deal begins. */
+.pg-flash {
+  animation: pg-flash 1.5s ease-out both;
+}
+@keyframes pg-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  32% {
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+}
+
 /* Insurance popup countdown: shrinks from the time left to nothing. */
 @keyframes ins-shrink {
   from {
@@ -116,4 +143,13 @@ body {
   to {
     transform: scaleX(0);
   }
+}
+
+/* Dropdown lists (the admin rigs): dark, with light text, whatever colour the box itself is. */
+select {
+  color-scheme: dark;
+}
+select option {
+  background-color: #1c1c1f;
+  color: #f5f5f4;
 }

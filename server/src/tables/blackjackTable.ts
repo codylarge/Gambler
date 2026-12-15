@@ -17,6 +17,9 @@ import {
   type Push22Rig,
   type RoundResult,
   type TestRigs,
+  type TriluxKind,
+  TRILUX_PAYS,
+  BJ_VARIANTS,
   wonBets,
 } from "../../../shared/blackjack.js";
 import type { PlayerSummary } from "../../../shared/games.js";
@@ -59,6 +62,9 @@ export const SPEED_FACTOR: Record<Speed, number> = { 1: 1.8, 2: 1.35, 3: 1, 4: 0
 
 /** What each test bot bets per round. */
 const BOT_BET = 100;
+/** Each side bet the table offers, a bot plays this often (and for this much). */
+const BOT_SIDE_BET_CHANCE = 0.35;
+const BOT_SIDE_BET = 10;
 
 const secureRandom = () => randomInt(0, 2 ** 32) / 2 ** 32;
 
@@ -75,6 +81,8 @@ interface Hooks {
  */
 export class BlackjackTable {
   readonly channel: string;
+  /** The event its state goes out on. */
+  readonly stateEvent = "bj:state";
   private game: BlackjackGame;
 
   private timer: NodeJS.Timeout | null = null;
@@ -115,7 +123,7 @@ export class BlackjackTable {
   }
 
   private broadcast() {
-    this.io.to(this.channel).emit("bj:state", this.view());
+    this.io.to(this.channel).emit(this.stateEvent, this.view());
   }
 
   // ---------- Timers ----------
@@ -192,7 +200,8 @@ export class BlackjackTable {
   }
 
   // ---------- Test bots ----------
-  // Bots bet once a human starts betting and play basic strategy (never deviating for the count).
+  // Bots bet once a human starts betting (now and then on the side bets too) and play
+  // basic strategy (never deviating for the count).
 
   addBot(): string | null {
     const taken = new Set(this.game.seats.map((s) => s?.username));
@@ -224,6 +233,7 @@ export class BlackjackTable {
       dealerAce: r.dealerAce,
       fixedCards: r.fixedCards[userId] ?? [null, null],
       dealerUp: r.dealerUp,
+      trilux: r.trilux,
     };
   }
 
@@ -236,6 +246,7 @@ export class BlackjackTable {
       dealerAce?: unknown;
       fixedCards?: unknown;
       dealerUp?: unknown;
+      trilux?: unknown;
     },
   ) {
     const r: TestRigs = this.game.rigs;
@@ -257,6 +268,10 @@ export class BlackjackTable {
     if (change.dealerUp !== undefined) {
       if (!okRank(change.dealerUp)) return "Unknown rank for the dealer's up card";
       r.dealerUp = change.dealerUp as Rank | null;
+    }
+    if (change.trilux !== undefined) {
+      if (change.trilux !== null && !Object.keys(TRILUX_PAYS).includes(change.trilux as string)) return "Unknown Trilux hand";
+      r.trilux = change.trilux as TriluxKind | null;
     }
     if (change.fixedCards !== undefined) {
       const fc = change.fixedCards;
@@ -283,7 +298,11 @@ export class BlackjackTable {
   private botsBet() {
     for (const s of this.game.players()) {
       if (!s.bot || s.ready) continue;
-      if (betTotal(s.bets) === 0) this.game.addBet(s.userId, BOT_BET);
+      if (betTotal(s.bets) === 0) {
+        this.game.addBet(s.userId, BOT_BET);
+        for (const side of BJ_VARIANTS[this.gameId].sideBets)
+          if (Math.random() < BOT_SIDE_BET_CHANCE) this.game.addBet(s.userId, BOT_SIDE_BET, side);
+      }
       this.game.setReady(s.userId);
     }
   }

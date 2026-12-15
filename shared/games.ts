@@ -3,7 +3,7 @@
 export const GAMES = [
   { id: "free-bet", name: "Free Bet", live: true },
   { id: "trilux", name: "Trilux", live: true },
-  { id: "pai-gow", name: "Pai Gow", live: false },
+  { id: "pai-gow", name: "Pai Gow", live: true },
   { id: "baccarat", name: "Baccarat", live: false },
   { id: "craps", name: "Craps", live: false },
   { id: "roulette", name: "Roulette", live: false },

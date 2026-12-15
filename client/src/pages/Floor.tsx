@@ -27,7 +27,7 @@ export default function Floor() {
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_280px]">
         {/* Game buttons */}
-        <section className="grid grid-cols-2 gap-5 sm:grid-cols-3">
+        <section className="grid grid-cols-1 content-start gap-5 sm:grid-cols-2">
           {GAMES.map((g) => {
             const n = counts[g.id] ?? 0;
             return (
@@ -60,9 +60,8 @@ export default function Floor() {
             ) : (
               <ul className="space-y-1.5 text-sm">
                 {online.map((p) => (
-                  <li key={p.id} className="text-stone-300">
+                  <li key={p.id} className={`w-max max-w-full truncate rounded-full border px-2.5 ${p.id === user?.id ? "border-primary bg-primary/20 text-stone-100" : "border-transparent text-stone-300"}`}>
                     {p.username}
-                    {p.id === user?.id && <span className="text-stone-500"> (you)</span>}
                   </li>
                 ))}
               </ul>

@@ -9,7 +9,7 @@
 //              status ("Place your bets")
 //   tertiary   quiet details: card and betting circle outlines, "No one's seated yet"
 
-import type { CSSProperties } from "react";
+import { useLayoutEffect, type CSSProperties } from "react";
 import type { GameId } from "../../shared/games";
 
 export interface TableTheme {
@@ -43,6 +43,14 @@ export const TABLE_THEMES: Partial<Record<GameId, TableTheme>> = {
     onPrimary: WHITE,
     printOpacity: 0.6,
   },
+  // White lettering and hand boxes, with the H and L in red.
+  "pai-gow": {
+    primary: "#e0393e",
+    secondary: WHITE,
+    tertiary: WHITE,
+    onPrimary: WHITE,
+    printOpacity: 0.8,
+  },
 };
 
 export const tableTheme = (gameId: string): TableTheme => TABLE_THEMES[gameId as GameId] ?? DEFAULT_THEME;
@@ -57,4 +65,16 @@ export function themeVars(gameId: string): CSSProperties {
     "--table-on-primary": t.onPrimary,
     "--table-print-opacity": t.printOpacity,
   } as CSSProperties;
+}
+
+/** Give the whole page a table's colours while it's shown (popups included, which render outside it). */
+export function useTableTheme(gameId: string) {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const vars = Object.entries(themeVars(gameId));
+    for (const [k, v] of vars) root.style.setProperty(k, String(v));
+    return () => {
+      for (const [k] of vars) root.style.removeProperty(k);
+    };
+  }, [gameId]);
 }

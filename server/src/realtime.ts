@@ -8,6 +8,7 @@ import { COOKIE_NAME, getUserById, verifySession } from "./auth.js";
 import { db } from "./db/index.js";
 import { users } from "./db/schema.js";
 import { BlackjackTable } from "./tables/blackjackTable.js";
+import { PaiGowTable } from "./tables/paiGowTable.js";
 
 type Ack = (res: { error?: string }) => void;
 
@@ -40,7 +41,7 @@ export function setupRealtime(httpServer: HttpServer) {
   // ---------- Tables ----------
   // One public table per game that has a multiplayer version so far.
 
-  const tables = new Map<GameId, BlackjackTable>();
+  const tables = new Map<GameId, BlackjackTable | PaiGowTable>();
 
   /** Add each player's round result to their net total and tell their open tabs. */
   function applyResults(results: { userId: number; net: number }[]) {
@@ -65,6 +66,13 @@ export function setupRealtime(httpServer: HttpServer) {
       }),
     );
   }
+  tables.set(
+    "pai-gow",
+    new PaiGowTable(io, "pai-gow", {
+      onSettle: applyResults,
+      onSeatsChanged: () => io.emit("floor:counts", floorCounts()),
+    }),
+  );
 
   // ---------- Presence ----------
 
@@ -103,13 +111,19 @@ export function setupRealtime(httpServer: HttpServer) {
 
     const tableFor = (gameId: unknown) => tables.get(gameId as GameId);
     const seatedTable = () => (socket.data.seatedAt ? tables.get(socket.data.seatedAt) : undefined);
+    /** The blackjack table this socket is seated at, if it's at one (for blackjack's own events). */
+    const bjTable = () => {
+      const t = seatedTable();
+      return t instanceof BlackjackTable ? t : undefined;
+    };
 
     // Watching: see the table live without being "in the room" (spectators, room page).
     socket.on("table:watch", (gameId: string) => {
       const t = tableFor(gameId);
       if (!t) return;
       socket.join(t.channel);
-      socket.emit("bj:state", t.view());
+      // Pai Gow hides other players' cards, so its view depends on who's asking.
+      socket.emit(t.stateEvent, t instanceof PaiGowTable ? t.view(player.id) : t.view());
     });
 
     socket.on("table:unwatch", (gameId: string) => {
@@ -162,7 +176,7 @@ export function setupRealtime(httpServer: HttpServer) {
     });
 
     socket.on("admin:count", (payload: unknown, ack?: Ack) => {
-      const t = seatedTable();
+      const t = bjTable();
       if (!admin) return ack?.({ error: "Only admins can change the count" });
       if (!t) return ack?.({ error: "Join the table first" });
       const dir = (payload as { dir?: unknown } | null)?.dir;
@@ -172,7 +186,7 @@ export function setupRealtime(httpServer: HttpServer) {
     });
 
     socket.on("admin:shuffle", (ack?: Ack) => {
-      const t = seatedTable();
+      const t = bjTable();
       if (!admin) return ack?.({ error: "Only admins can shuffle" });
       if (!t) return ack?.({ error: "Join the table first" });
       t.reshuffle();
@@ -184,11 +198,69 @@ export function setupRealtime(httpServer: HttpServer) {
       (fn: (t: BlackjackTable, userId: number, payload: any) => string | null) =>
       (payload: unknown, ack?: Ack) => {
         if (typeof payload === "function") [ack, payload] = [payload as Ack, undefined];
-        const t = seatedTable();
+        const t = bjTable();
         if (!t) return ack?.({ error: "You're not seated at a table" });
         const err = fn(t, player.id, payload);
         ack?.(err ? { error: err } : {});
       };
+
+    // Pai Gow: ending your turn with your hand set (card indices: 5 high, 2 low).
+    socket.on("pg:set", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const p = payload as { high?: unknown; low?: unknown } | null;
+      const err = t.setHand(player.id, p?.high, p?.low);
+      ack?.(err ? { error: err } : {});
+    });
+
+    // Pai Gow: readying up for the next deal, and changing seats between rounds.
+    socket.on("pg:ready", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.ready(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("pg:move", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.moveSeat(player.id, (payload as { seat?: unknown } | null)?.seat);
+      ack?.(err ? { error: err } : {});
+    });
+
+    // Pai Gow: betting, between rounds.
+    socket.on("pg:bet", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const p = payload as { amount?: unknown; spot?: unknown } | null;
+      const err = t.addBet(player.id, p?.amount, p?.spot);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("pg:undo", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.undoBet(player.id, (payload as { spot?: unknown } | null)?.spot);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("pg:clear", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.clearBet(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("pg:repeat", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.repeatBet(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+
+    // Pai Gow: giving up your hand this round.
+    socket.on("pg:surrender", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
+      const err = t.surrender(player.id);
+      ack?.(err ? { error: err } : {});
+    });
 
     socket.on("bj:bet", bjHandler((t, uid, p) => t.addBet(uid, Number(p?.amount), p?.spot)));
     socket.on("bj:clear", bjHandler((t, uid, p) => t.clearBet(uid, p?.spot)));

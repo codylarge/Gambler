@@ -16,6 +16,7 @@ import {
   type Card,
   type Hand,
   triluxKind,
+  TRILUX_NAMES,
   type BlackjackVariantId,
 } from "../../shared/blackjack.js";
 
@@ -915,6 +916,22 @@ describe("Trilux (plain blackjack)", () => {
     assert.equal(k("Kd", "Ac", "2s"), null, "no wrapping round the ace");
     assert.equal(k("2d", "9d", "Kd"), "flush");
     assert.equal(k("2d", "9c", "Kd"), null);
+  });
+
+  test("the Trilux rig deals the chosen hand to Trilux bettors, without touching the shoe", () => {
+    for (const kind of ["miniRoyal", "straightFlush", "trips", "straight", "flush"] as const) {
+      const g = table([1, 2], 100, "trilux");
+      g.addBet(1, 10, "trilux"); // player 2 has no Trilux bet
+      g.rigs.trilux = kind;
+      const shoeBefore = (g as unknown as { shoe: Card[] }).shoe.length;
+      deal(g);
+      const [p1, p2] = g.seats;
+      assert.equal(triluxKind([...p1!.hands[0].cards, g.dealer[0]]), kind);
+      assert.equal(p1!.sides.trilux.hand, TRILUX_NAMES[kind]);
+      // Made-up cards: player 1's two and the up card came from nowhere.
+      assert.equal(shoeBefore - (g as unknown as { shoe: Card[] }).shoe.length, 2 + 1);
+      assert.equal(p2!.hands[0].cards.length, 2);
+    }
   });
 
   test("the Trilux Bonus is paid as soon as the cards are out", () => {

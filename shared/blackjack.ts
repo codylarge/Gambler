@@ -150,6 +150,12 @@ export interface TestRigs {
    * is untouched. The Push 22 and dealer Ace rigs win if they're on too.
    */
   dealerUp: Rank | null;
+  /**
+   * Trilux Bonus hand to deal every round (null = off): the dealer's up card and the
+   * first two cards of everyone with a Trilux bet are made up to form it. Made up
+   * like fixedCards, so the shoe is untouched. Wins over the other rigs.
+   */
+  trilux: TriluxKind | null;
 }
 
 /** Ranks for a player's first and second card (null = dealt normally). */
@@ -170,6 +176,8 @@ export interface SideBetState {
   bet: number;
   /** Won (+) or lost (−) once settled; 0 = returned. */
   net: number | null;
+  /** The hand that won it, e.g. "Straight Flush" (Trilux Bonus). */
+  hand?: string;
 }
 
 export type Phase = "waiting" | "betting" | "dealing" | "insurance" | "playing" | "dealer" | "settled";
@@ -326,6 +334,8 @@ export interface BlackjackVariant {
   sideBets: SideBet[];
   /** The rules printed across the felt. */
   print: string;
+  /** A house rule printed under the status ("\n" breaks a line). Free Bet prints its own pair of rules instead. */
+  feltRule?: string;
   /** The pay tables printed either side of the dealer. */
   odds: [SideBet, SideBet] | null;
 }
@@ -339,7 +349,8 @@ export const BJ_VARIANTS: Record<BlackjackVariantId, BlackjackVariant> = {
   trilux: {
     freeBet: false,
     sideBets: ["trilux"],
-    print: "Blackjack pays 3 to 2 · Dealer must hit soft 17",
+    print: "Blackjack pays 3 to 2 · Dealer hits soft 17",
+    feltRule: "First 2 player cards and dealer up card\nmake a 3-card hand",
     odds: ["trilux", "trilux"],
   },
 };
@@ -414,7 +425,9 @@ export class BlackjackGame {
   private holeFromShoe = false;
 
   /** Testing rigs, set by an admin. They take effect from the next deal. */
-  rigs: TestRigs = { unlimitedSplits: [], push22: null, dealerAce: null, fixedCards: {}, dealerUp: null };
+  rigs: TestRigs = { unlimitedSplits: [], push22: null, dealerAce: null, fixedCards: {}, dealerUp: null, trilux: null };
+  /** This round's Trilux rig: the dealer's up card and two player cards that make the hand. */
+  private triluxPlan: { up: Card; player: [Card, Card] } | null = null;
   /** This round's rigged rank for each unlimited-splits player. */
   private rigRanks = new Map<number, Rank>();
   /** This round's rigged dealer cards, dealt in order. */
@@ -494,6 +507,27 @@ export class BlackjackGame {
     return c;
   }
 
+  /** Cards for a rigged Trilux hand: the dealer's up card and two player cards. */
+  private planTrilux(kind: TriluxKind): { up: Card; player: [Card, Card] } {
+    const suit = this.randomSuit();
+    const other = (not: Suit[]) => this.randomSuit(SUITS.filter((x) => !not.includes(x)));
+    const c = (rank: Rank, s: Suit = suit): Card => ({ rank, suit: s });
+    switch (kind) {
+      case "miniRoyal":
+        return { up: c("Q"), player: [c("A"), c("K")] };
+      case "straightFlush":
+        return { up: c("9"), player: [c("7"), c("8")] };
+      case "trips":
+        return { up: c("7"), player: [c("7", other([suit])), c("7", other([suit]))] };
+      case "straight": {
+        const s2 = other([suit]);
+        return { up: c("9"), player: [c("7", s2), c("8", other([s2]))] };
+      }
+      case "flush":
+        return { up: c("K"), player: [c("2"), c("9")] };
+    }
+  }
+
   private randomSuit(from: readonly Suit[] = SUITS): Suit {
     return from[Math.floor(this.random() * from.length)];
   }
@@ -506,8 +540,11 @@ export class BlackjackGame {
 
   /** A card for the dealer: the rigged 22 if there is one, else off the shoe. */
   private drawDealer(): Card {
-    const up = this.dealer.length === 0 && this.rigs.dealerUp;
-    const rigged = this.rigDealer.shift() ?? (up ? { rank: up, suit: this.randomSuit() } : undefined);
+    const first = this.dealer.length === 0;
+    const up = first && this.rigs.dealerUp;
+    const rigged =
+      (first && this.triluxPlan?.up) ||
+      (this.rigDealer.shift() ?? (up ? { rank: up, suit: this.randomSuit() } : undefined));
     const c = rigged ?? this.draw();
     if (this.dealer.length === 1) this.holeFromShoe = !rigged; // after draw(): a reshuffle there clears it
     return c;
@@ -753,6 +790,9 @@ export class BlackjackGame {
       : this.rigs.dealerAce
         ? this.riggedAceUp(this.rigs.dealerAce)
         : [];
+    this.triluxPlan = this.rigs.trilux ? this.planTrilux(this.rigs.trilux) : null;
+    // The Trilux rig picks the up card; the rest of the rigged dealer hand is dropped.
+    if (this.triluxPlan) this.rigDealer = [];
 
     this.dealer = [];
     this.holeHidden = true;
@@ -781,7 +821,8 @@ export class BlackjackGame {
         const cards = s.hands[0].cards;
         // A rigged first or second card is made up rather than dealt, so the shoe is untouched.
         const fixed = this.rigs.fixedCards[s.userId]?.[cards.length];
-        cards.push(fixed ? { rank: fixed, suit: this.randomSuit() } : this.drawFor(s));
+        const tri = s.sides.trilux.bet ? this.triluxPlan?.player[cards.length] : undefined;
+        cards.push(tri ? { ...tri } : fixed ? { rank: fixed, suit: this.randomSuit() } : this.drawFor(s));
       }
     }
     if (this.dealQueue.length === 0) this.finishDeal();
@@ -800,6 +841,7 @@ export class BlackjackGame {
       if (!s || !t?.bet || !s.hands.length) continue;
       const kind = triluxKind([...s.hands[0].cards, this.dealer[0]]);
       t.net = kind ? t.bet * TRILUX_PAYS[kind] : -t.bet;
+      if (kind) t.hand = TRILUX_NAMES[kind];
     }
     // Dealer shows an Ace: everyone in the hand is offered insurance before the peek.
     if (this.dealer[0].rank === "A") {
@@ -1050,6 +1092,7 @@ export class BlackjackGame {
     }
     this.rigRanks.clear();
     this.rigDealer = [];
+    this.triluxPlan = null;
     this.dealer = [];
     this.turn = null;
     this.holeHidden = true;

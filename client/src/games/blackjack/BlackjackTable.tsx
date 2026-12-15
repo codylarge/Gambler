@@ -43,10 +43,18 @@ const MAX_SCALE = [1, 2.4, 2.1, 1.8, 1.6, 1.45, 1.3];
 const CARD_W = 64; // player card width
 const SEAT_H = 215; // a seat with cards, betting spots and name plate
 const SEAT_W = 180; // the row of three betting spots
+/**
+ * Name plates keep one size whatever their seat's (12px text for everyone else; yours
+ * a little bigger, to pick out easily). The same as at Pai Gow. Their zoom in a seat
+ * zoomed by `scale`:
+ */
+const plateZoom = (isMe: boolean, scale: number) => (isMe ? 16 / 12 : 1) / scale;
 const DEALER_CARD_W = 70;
 const DEALER_H = 125;
 /** Seats may grow up to here (percent from the top); the status banner sits above. */
 const SEAT_CEILING = 47;
+/** Gap kept between the rules printed mid-table and the top of a seat's cards (px). */
+const RULES_GAP = 10;
 
 /** The felt's bottom edge (see rounded-b-[50%_38%]) as a percentage of its height, at x percent across. */
 const rimY = (x: number) => 62 + 38 * Math.sqrt(Math.max(0, 1 - ((x - 50) / 50) ** 2));
@@ -205,7 +213,7 @@ function FreeBetRule({ rule, className = "" }: { rule: keyof typeof FREE_BET_RUL
     <div
       className={`pointer-events-none flex w-40 select-none flex-col items-center text-center opacity-75 ${className}`}
     >
-      <div className="text-[15px] font-bold uppercase leading-tight tracking-wide text-gold-300">
+      <div className="text-[15px] font-bold uppercase leading-tight tracking-wide text-secondary">
         {title}
       </div>
       <div className="bj-plain mt-0.5 text-[10px] leading-snug text-stone-300">
@@ -217,8 +225,33 @@ function FreeBetRule({ rule, className = "" }: { rule: keyof typeof FREE_BET_RUL
   );
 }
 
-/** Both Free Bet rules side by side, split by a line. */
-function FreeBetRules({ className = "", style }: { className?: string; style?: CSSProperties }) {
+/**
+ * The house rules under the status: Free Bet's two rules side by side, or another
+ * table's one-line rule (BJ_VARIANTS feltRule), or nothing.
+ */
+function FreeBetRules({
+  className = "",
+  style,
+  ruleSize = "",
+}: {
+  className?: string;
+  style?: CSSProperties;
+  /** Size and tracking for a one-line rule: a bit smaller than the felt print on wide tables (it isn't zoomed like Free Bet's). */
+  ruleSize?: string;
+}) {
+  const { freeBet, feltRule } = useVariant();
+  if (!freeBet) {
+    if (!feltRule) return null;
+    return (
+      <div className={`pointer-events-none flex justify-center ${className}`}>
+        <p
+          className={`select-none whitespace-pre-line text-center font-display uppercase leading-snug text-secondary opacity-85 ${ruleSize}`}
+        >
+          {feltRule}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className={`pointer-events-none flex items-stretch justify-center ${className}`} style={style}>
       <FreeBetRule rule="doubles" />
@@ -243,15 +276,17 @@ function PotOfGoldPending({ seat }: { seat: Seat }) {
   );
 }
 
-/** A settled side bet's outcome, shown over its spot. */
-function SideResult({ net }: { net: number | null }) {
+/** A settled side bet's outcome over its spot, with the winning hand's name when it has one. */
+function SideResult({ net, hand }: { net: number | null; hand?: string }) {
   if (net == null) return null;
+  const named = net > 0 && hand;
   return (
     <span
-      className={`animate-pop pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded px-1 text-[9px] font-bold uppercase shadow ${
-        net > 0 ? "bg-emerald-500 text-white" : net < 0 ? "bg-red-600 text-white" : "bg-stone-500 text-white"
-      }`}
+      className={`animate-pop pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded px-1 text-center text-[9px] font-bold uppercase leading-tight shadow ${
+        named ? "-top-6 py-px" : "-top-3"
+      } ${net > 0 ? "bg-emerald-500 text-white" : net < 0 ? "bg-red-600 text-white" : "bg-stone-500 text-white"}`}
     >
+      {named && <span className="block text-[8px]">{hand}</span>}
       {net > 0 ? formatNet(net) : net < 0 ? "Lose" : "Returned"}
     </span>
   );
@@ -300,8 +335,9 @@ function BetSpots({ seat, onSpot }: { seat: Seat; onSpot?: SpotHandler }) {
                 onSpot(spot, e.currentTarget, "undo");
               },
               "aria-label": `${SPOT_INFO[spot].label}: ${SPOT_INFO[spot].note}`,
+              "data-drop": `chip:${spot}`,
             })}
-            className={`relative shrink-0 rounded-full transition ${main ? "h-15 w-15" : "h-12 w-12"} ${
+            className={`relative shrink-0 rounded-full transition data-drop-over:scale-110 data-drop-over:drop-shadow-[0_0_8px_var(--table-primary)] ${main ? "h-15 w-15" : "h-12 w-12"} ${
               onSpot ? "cursor-pointer hover:scale-110 hover:drop-shadow-[0_0_8px_var(--table-primary)]" : ""
             } ${!main && !amount && !onSpot ? "opacity-45" : ""}`}
           >
@@ -320,7 +356,7 @@ function BetSpots({ seat, onSpot }: { seat: Seat; onSpot?: SpotHandler }) {
               amount={amount}
               className={main ? "left-1/2 top-1/2 h-10 w-10" : "left-[82%] top-[72%] h-6 w-6"}
             />
-            {!main && <SideResult net={seat.sides[spot].net} />}
+            {!main && <SideResult net={seat.sides[spot].net} hand={seat.sides[spot].hand} />}
             {spot === "potOfGold" && <PotOfGoldPending seat={seat} />}
           </Tag>
         );
@@ -392,9 +428,12 @@ function SeatView({
   timerFraction,
   onSpot,
   phase,
+  plateScale,
 }: {
   seat: Seat;
   phase: BlackjackView["phase"];
+  /** Zooms the name plate (see plateZoom). */
+  plateScale?: number;
   isMe: boolean;
   activeHand: number | null; // hand index whose turn it is, if any
   timerFraction: number | null;
@@ -429,17 +468,17 @@ function SeatView({
       </div>
 
       <div
+        style={{ zoom: plateScale }}
         className={`relative min-w-24 overflow-hidden rounded-full border px-3 py-1 text-center text-xs shadow-lg transition ${
           activeHand != null
-            ? "border-primary bg-primary/25 shadow-primary/30"
+            ? "border-primary bg-primary/25 shadow-primary/30 ring-2 ring-primary/60"
             : isMe
-              ? "border-primary/60 bg-black/50"
+              ? "border-primary bg-primary/20"
               : "border-tertiary/15 bg-black/50"
         } ${seat.leaving || !seat.connected ? "opacity-50" : ""}`}
       >
         <div className="truncate font-semibold">
           {seat.username}
-          {isMe && <span className="font-normal text-primary"> (you)</span>}
         </div>
         {sub && <div className="text-[10px] text-stone-400">{sub}</div>}
         {ins && <div className={`text-[10px] font-semibold ${ins.tone}`}>{ins.text}</div>}
@@ -493,13 +532,19 @@ export default function BlackjackTable({
     return () => ro.disconnect();
   }, []);
 
+  // Where the print, status and house rules in the middle of the table end (px from
+  // the top): seats never grow up into them.
+  const infoRef = useRef<HTMLDivElement>(null);
+  const [infoBottom, setInfoBottom] = useState(0);
+
   const occupied = view.seats.flatMap((seat, index) => (seat ? [{ seat, index }] : []));
   const positions = seatPositions(occupied.length);
 
-  // Seats: as big as possible without reaching the banner or overlapping a neighbour.
+  // Seats: as big as possible without reaching the banner or rules, or overlapping a neighbour.
   let seatScale = MAX_SCALE[occupied.length] ?? 1;
   if (felt.h) {
-    for (const p of positions) seatScale = Math.min(seatScale, (((p.y - SEAT_CEILING) / 100) * felt.h) / SEAT_H);
+    const ceiling = Math.max((SEAT_CEILING / 100) * felt.h, infoBottom ? infoBottom + RULES_GAP : 0);
+    for (const p of positions) seatScale = Math.min(seatScale, ((p.y / 100) * felt.h - ceiling) / SEAT_H);
     for (let k = 1; k < positions.length; k++)
       seatScale = Math.min(seatScale, ((Math.abs(positions[k].x - positions[k - 1].x) / 100) * felt.w) / SEAT_W);
   }
@@ -510,6 +555,18 @@ export default function BlackjackTable({
   const narrow =
     felt.w > 0 &&
     (compact ? felt.w < 700 || felt.h < 380 : felt.w < NARROW_W || felt.h < 380 || felt.h > felt.w * 0.85);
+  useLayoutEffect(() => {
+    const el = infoRef.current;
+    if (!el) return;
+    const measure = () => setInfoBottom(el.offsetTop + el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // Its top is a share of the table's height, so it moves when the table resizes too.
+    if (feltRef.current) ro.observe(feltRef.current);
+    return () => ro.disconnect();
+  }, [narrow]);
+
   // The table's own colours, so it looks right wherever it's shown (e.g. the room preview).
   const feltStyle = { ...themeVars(view.variant), "--cw": `${CARD_W}px` } as CSSProperties;
   const status = statusText(view, myUserId, countdown?.seconds);
@@ -535,6 +592,7 @@ export default function BlackjackTable({
         {/* Upright phones have the top-left corner free; sideways, the top-right (above your seat). */}
         {!compact && (
           <ShoeCounter
+            narrow
             view={view}
             myUserId={myUserId}
             className={`absolute top-2 ${felt.w > felt.h * 1.5 ? "right-2" : "left-2"}`}
@@ -584,7 +642,7 @@ export default function BlackjackTable({
         Felt print + status. Starts just below the printed odds (they end by 28.5%:
         see oddsW), so the print can run on one line across the table.
       */}
-      <div className="pointer-events-none absolute inset-x-0 top-[29.5%] text-center">
+      <div ref={infoRef} className="pointer-events-none absolute inset-x-0 top-[29.5%] text-center">
         <FeltPrint
           className={`whitespace-nowrap tracking-[0.15em] ${compact ? "text-[clamp(0.5rem,0.85vw,0.7rem)]" : "text-[clamp(0.7rem,1.2vw,1.05rem)]"}`}
         />
@@ -594,7 +652,11 @@ export default function BlackjackTable({
         >
           {status}
         </p>
-        {variant.freeBet && <FreeBetRules className="mt-5" style={{ zoom: rulesScale }} />}
+        <FreeBetRules
+          className="mt-5"
+          style={{ zoom: rulesScale }}
+          ruleSize={`tracking-[0.15em] ${compact ? "text-[clamp(0.43rem,0.72vw,0.6rem)]" : "text-[clamp(0.6rem,1vw,0.9rem)]"}`}
+        />
       </div>
 
       {/* Seats */}
@@ -615,6 +677,7 @@ export default function BlackjackTable({
               activeHand={view.phase === "playing" && view.turn?.seat === index ? view.turn.hand : null}
               timerFraction={countdown?.fraction ?? null}
               onSpot={betsOpen && seat.userId === myUserId && !seat.leaving ? onSpot : undefined}
+              plateScale={compact ? undefined : plateZoom(seat.userId === myUserId, seatScale)}
             />
           </div>
         </div>
@@ -625,20 +688,57 @@ export default function BlackjackTable({
   );
 }
 
-// ---- The shoe: decks left, and the count for anyone who wants it ----
+// ---- The shoe: decks left, the count, and the table settings ----
 
-const SHOW_COUNT_KEY = "bj.showCount";
+const ADVANCED_KEY = "bj.advanced";
+const SETTINGS_KEY = "bj.settings";
+/** Phones remember their own choices (keyed with this suffix), so turning a section on at a desk doesn't crowd the small screen. */
+const NARROW_SUFFIX = ".narrow";
+
+/** An on/off choice remembered on this device (off until turned on). */
+function useStoredToggle(key: string): [boolean, () => void] {
+  const [on, setOn] = useState(() => localStorage.getItem(key) === "1");
+  const toggle = () => {
+    localStorage.setItem(key, on ? "0" : "1");
+    setOn(!on);
+  };
+  return [on, toggle];
+}
+
+/** A small on/off switch in the table's primary colour. */
+function Switch({ on }: { on: boolean }) {
+  return (
+    <span className={`relative h-3.5 w-6 shrink-0 rounded-full transition-colors ${on ? "bg-primary" : "bg-white/15"}`}>
+      <span
+        className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-felt-950 transition-[left] ${on ? "left-3" : "left-0.5"}`}
+      />
+    </span>
+  );
+}
 const signed = (n: number, digits = 0) => (n > 0 ? "+" : "") + n.toFixed(digits);
 const countTone = (n: number) => (n > 0 ? "text-emerald-300" : n < 0 ? "text-red-300" : "text-stone-200");
 
 /**
- * How many decks are left in the shoe (to the half deck), drawn as six decks of two
- * halves each. Below it, a switch shows the Hi-Lo running and true count. The switch
- * is each player's own choice and is remembered on their device.
+ * The table's corner panel. The "Advanced" switch opens the decks left in the shoe
+ * and, right under it, the Hi-Lo running and true count, then a "Settings" switch
+ * that opens the table speed. Both switches are off by default and are remembered
+ * on the player's device.
  */
 const SPEED_NAMES: Record<Speed, string> = { 1: "Slow", 2: "Relaxed", 3: "Normal", 4: "Fast" };
 
-function ShoeCounter({ view, myUserId, className = "" }: { view: BlackjackView; myUserId?: number; className?: string }) {
+function ShoeCounter({
+  view,
+  myUserId,
+  className = "",
+  narrow = false,
+}: {
+  view: BlackjackView;
+  myUserId?: number;
+  className?: string;
+  /** The phone layout: keeps its own on/off settings (off by default). */
+  narrow?: boolean;
+}) {
+  const suffix = narrow ? NARROW_SUFFIX : "";
   const { shoe } = view;
   const accent = "bg-primary";
   // Speed: anyone can see it; only someone alone at the table (bots aside) can change it.
@@ -647,17 +747,25 @@ function ShoeCounter({ view, myUserId, className = "" }: { view: BlackjackView; 
   const [speedErr, setSpeedErr] = useState<string | null>(null);
   const [hoverSpeed, setHoverSpeed] = useState<Speed | null>(null);
   const setSpeed = async (level: Speed) => setSpeedErr(await emitAck("bj:speed", { level }));
-  const [showCount, setShowCount] = useState(() => localStorage.getItem(SHOW_COUNT_KEY) === "1");
-  const toggle = () => {
-    localStorage.setItem(SHOW_COUNT_KEY, showCount ? "0" : "1");
-    setShowCount(!showCount);
-  };
+  const [advanced, toggleAdvanced] = useStoredToggle(ADVANCED_KEY + suffix);
+  const [settings, toggleSettings] = useStoredToggle(SETTINGS_KEY + suffix);
   // Each deck fades a little with every card dealt from it (1/52 each), last deck first.
   const deckFill = (d: number) => Math.min(52, Math.max(0, shoe.cardsLeft - d * 52)) / 52;
 
   return (
     <div className={`bj-plain z-10 w-28 rounded-xl border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] shadow-lg ${className}`}>
-      <div className="flex items-baseline justify-between">
+      <button
+        onClick={toggleAdvanced}
+        aria-pressed={advanced}
+        title={advanced ? "Hide the shoe and count" : "Show the shoe and the card count"}
+        className="flex w-full items-center justify-between gap-1 rounded text-stone-300 hover:text-stone-100"
+      >
+        <span className="whitespace-nowrap font-semibold">Advanced</span>
+        <Switch on={advanced} />
+      </button>
+      {advanced && (
+        <>
+      <div className="mt-1.5 flex items-baseline justify-between border-t border-white/10 pt-1.5">
         <span className="uppercase tracking-wider text-stone-400">Shoe</span>
         <span className="font-semibold tabular-nums text-stone-100">
           {shoe.decksLeft} {shoe.decksLeft === 1 ? "deck" : "decks"}
@@ -682,34 +790,27 @@ function ShoeCounter({ view, myUserId, className = "" }: { view: BlackjackView; 
         ))}
       </div>
 
+      <div className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-2 tabular-nums">
+        <span className="text-stone-400">Running</span>
+        <span className={`text-right font-semibold ${countTone(shoe.runningCount)}`}>{signed(shoe.runningCount)}</span>
+        <span className="text-stone-400">True</span>
+        <span className={`text-right font-semibold ${countTone(shoe.trueCount)}`}>{signed(shoe.trueCount, 1)}</span>
+      </div>
+
       <button
-        onClick={toggle}
-        aria-pressed={showCount}
-        title={showCount ? "Hide the count" : "Show the Hi-Lo card count"}
+        onClick={toggleSettings}
+        aria-pressed={settings}
+        title={settings ? "Hide the table settings" : "Show the table settings (speed)"}
         className="mt-1.5 flex w-full items-center justify-between rounded text-stone-400 hover:text-stone-200"
       >
-        <span>Count</span>
-        <span
-          className={`relative h-3.5 w-6 rounded-full transition-colors ${showCount ? accent : "bg-white/15"}`}
-        >
-          <span
-            className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-felt-950 transition-[left] ${showCount ? "left-3" : "left-0.5"}`}
-          />
-        </span>
+        <span>Settings</span>
+        <Switch on={settings} />
       </button>
-      {showCount && (
-        <div className="mt-1 grid grid-cols-[1fr_auto] gap-x-2 border-t border-white/10 pt-1 tabular-nums">
-          <span className="text-stone-400">Running</span>
-          <span className={`text-right font-semibold ${countTone(shoe.runningCount)}`}>{signed(shoe.runningCount)}</span>
-          <span className="text-stone-400">True</span>
-          <span className={`text-right font-semibold ${countTone(shoe.trueCount)}`}>{signed(shoe.trueCount, 1)}</span>
-        </div>
-      )}
-
       {/*
         Speed: four bars rising left to right (like a volume meter), filled up to the
         current pace, with its name alongside. Hovering a bar previews its name.
       */}
+      {settings && (
       <div className="mt-1.5 border-t border-white/10 pt-1.5">
         <div className="flex items-baseline justify-between">
           <span className="text-stone-400">Speed</span>
@@ -751,6 +852,9 @@ function ShoeCounter({ view, myUserId, className = "" }: { view: BlackjackView; 
         </div>
         {speedErr && <p className="mt-1 text-[9px] text-red-300">{speedErr}</p>}
       </div>
+      )}
+        </>
+      )}
     </div>
   );
 }
@@ -876,6 +980,8 @@ function NarrowLayout({
   /** The room page's preview: the felt print is squeezed onto one line. */
   compact: boolean;
 }) {
+  // Out of the preview, the print and house rule grow with the screen (phone → tablet):
+  // the sizes below are clamp(phone size, share of the width, tablet cap).
   const printClass = compact
     ? "whitespace-nowrap text-[min(2.1vw,9px)] tracking-[0.05em]"
     : "text-center leading-snug tracking-[0.15em]";
@@ -884,6 +990,8 @@ function NarrowLayout({
   const others = occupied.filter((o) => o !== mine);
   const activeHand = (index: number) => (view.phase === "playing" && view.turn?.seat === index ? view.turn.hand : null);
   const variant = useVariant();
+  /** The printed odds (phones): only while bets are open. */
+  const oddsShown = view.phase === "waiting" || view.phase === "betting";
 
 
   // Phone on its side: table on the left, your seat on the right.
@@ -912,6 +1020,7 @@ function NarrowLayout({
         activeHand={activeHand(mine.index)}
         timerFraction={timerFraction}
         onSpot={!mine.seat.leaving ? onSpot : undefined}
+        plateScale={compact ? undefined : plateZoom(true, myScale)}
       />
     </div>
   );
@@ -985,7 +1094,8 @@ function NarrowLayout({
       >
         {status}
       </p>
-      <FeltPrint className={`mt-1.5 shrink-0 ${compact ? printClass : "text-[10px] " + printClass}`} />
+      {/* Free Bet's print sits under the status; other tables space it out below (see the next block). */}
+      {variant.freeBet && <FeltPrint className={`mt-1.5 shrink-0 ${compact ? printClass : "text-[clamp(10px,2.6vw,17px)] " + printClass}`} />}
 
       {/* Other players, right to left in seat order, curving like the table edge. */}
       {others.length > 0 && (
@@ -1007,25 +1117,38 @@ function NarrowLayout({
 
       {/*
         Whatever space is left between the table and your seat holds the printed odds
-        and rules, always centred in it. The space is a size container, so the odds can
-        shrink to fit (100cqh = its height, less room for the rules) once cards are out.
+        and rules, always centred in it. The odds only show while bets are open: once
+        cards are out there's no room to read them, so just the rules stay. (The space
+        is a size container, so the odds shrink to fit: 100cqh = its height.)
       */}
-      <div className="flex min-h-2 w-full flex-1 flex-col items-center justify-center overflow-hidden py-2 [container-type:size]">
+      <div
+        className={`flex min-h-2 w-full flex-1 flex-col items-center overflow-hidden py-2 [container-type:size] ${
+          variant.freeBet ? "justify-center" : "justify-evenly"
+        }`}
+      >
+        {/*
+          Other tables: the felt print, their house rule and the odds, evenly spaced, so
+          the print sits midway between the status and the rule.
+        */}
+        {!variant.freeBet && (
+          <>
+            <FeltPrint className={`shrink-0 ${compact ? printClass : "text-[clamp(10px,2.6vw,17px)] " + printClass}`} />
+            <FreeBetRules className="shrink-0" ruleSize={compact ? "text-[min(2.1vw,9px)] tracking-[0.05em]" : "text-[clamp(10px,2.6vw,17px)] tracking-[0.15em]"} />
+          </>
+        )}
         {/* Tops lined up, as on desktop. */}
-        <div className="flex w-full items-start justify-center gap-[4%]">
-          {variant.odds && (
-            <>
-              <OddsArt
-                bet={variant.odds[0]}
-                className="max-h-[calc(100cqh-6rem)] min-h-0 w-[46%] max-w-52 object-contain object-top"
-              />
-              <OddsArt
-                bet={variant.odds[1]}
-                className={`max-h-[calc(100cqh-6rem)] min-h-0 ${variant.freeBet ? "w-[43%] max-w-48" : "w-[46%] max-w-52"} object-contain object-top`}
-              />
-            </>
-          )}
-        </div>
+        {oddsShown && variant.odds && (
+          <div className="flex w-full items-start justify-center gap-[4%]">
+            <OddsArt
+              bet={variant.odds[0]}
+              className="max-h-[calc(100cqh-6rem)] min-h-0 w-[46%] max-w-52 object-contain object-top"
+            />
+            <OddsArt
+              bet={variant.odds[1]}
+              className={`max-h-[calc(100cqh-6rem)] min-h-0 ${variant.freeBet ? "w-[43%] max-w-48" : "w-[46%] max-w-52"} object-contain object-top`}
+            />
+          </div>
+        )}
         {variant.freeBet && (
           <FreeBetRules className="mt-2 shrink-0" style={{ zoom: Math.min(1.2, felt.w / 440) }} />
         )}

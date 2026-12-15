@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import type { BlackjackView } from "../../shared/blackjack";
 import type { FloorCounts, PlayerSummary } from "../../shared/games";
+import type { PaiGowView } from "../../shared/paigow";
 import { socket } from "./socket";
 
 /** Send an event and wait for the server's reply. Resolves to an error message or null. */
@@ -41,6 +43,65 @@ export function useTableWatch(gameId: string) {
   }, [gameId]);
 
   return snap;
+}
+
+/** A Pai Gow table state plus when it arrived, so the deal and countdowns can run locally. */
+export interface PaiGowSnapshot {
+  view: PaiGowView;
+  receivedAt: number;
+}
+
+/** Watch the Pai Gow table live (its state comes on its own event). */
+export function usePaiGowWatch(gameId: string) {
+  const [snap, setSnap] = useState<PaiGowSnapshot | null>(null);
+
+  useEffect(() => {
+    const watch = () => socket.emit("table:watch", gameId);
+    const onState = (view: PaiGowView) => setSnap({ view, receivedAt: performance.now() });
+    socket.on("pg:state", onState);
+    socket.on("connect", watch);
+    if (socket.connected) watch();
+
+    return () => {
+      socket.emit("table:unwatch", gameId);
+      socket.off("pg:state", onState);
+      socket.off("connect", watch);
+    };
+  }, [gameId]);
+
+  return snap;
+}
+
+// Leaving is deferred a tick so React's dev-mode double-mount (unmount + instant
+// remount) doesn't make you leave and rejoin, which would stand your hands mid-round.
+let pendingLeave: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Being on a table's play page = being seated: take a seat on arrival (and again
+ * after any reconnect), give it up on leaving the page. If the seat is refused,
+ * go back to the room page with the reason.
+ */
+export function useTakeSeat(gameId: string, onArrive?: () => void) {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (pendingLeave) clearTimeout(pendingLeave);
+    pendingLeave = null;
+    onArrive?.();
+
+    const sit = async () => {
+      const err = await emitAck("table:sit", gameId);
+      if (err) navigate(`/table/${gameId}`, { replace: true, state: { error: err } });
+    };
+    socket.on("connect", sit);
+    if (socket.connected) sit();
+
+    return () => {
+      socket.off("connect", sit);
+      pendingLeave = setTimeout(() => socket.emit("table:leave"), 0);
+    };
+    // onArrive is a one-off on arrival, not something to re-run for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, navigate]);
 }
 
 /** Seconds left on a table timer, ticking locally between server updates. */

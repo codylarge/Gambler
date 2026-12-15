@@ -1,3 +1,4 @@
+import { startDrag } from "../../drag";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -30,7 +31,7 @@ const ACTIONS: { action: Action; label: string; key: string }[] = [
 const PAD: Action[] = ["split", "double", "hit", "stand"];
 
 /** Glossy casino buttons: a top-to-bottom gradient, a light top edge and a dark bottom lip. */
-const GLOSS =
+export const GLOSS =
   "relative rounded-md font-black uppercase tracking-wide transition duration-150 [text-shadow:0_1px_0_rgba(255,255,255,0.25)] hover:brightness-110 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-35 disabled:saturate-50 disabled:hover:brightness-100";
 const BEVEL = "inset 0 1px 0 rgba(255,255,255,0.5), inset 0 -3px 0 rgba(0,0,0,0.25), 0 3px 6px rgba(0,0,0,0.45)";
 
@@ -45,14 +46,15 @@ const TONE: Record<Action | "hint", { className: string; glow: string }> = {
 
 /** The other buttons in the bar, in the same glossy style: the table's primary colour for the main choice, blue for Repeat, green for yes, charcoal for the rest. */
 const BTN = `${GLOSS} px-4 py-2.5 text-sm sm:px-5 sm:text-base`;
-const BTN_TONE = {
+export const BTN_TONE = {
   // The table's primary colour, lighter at the top.
   gold: "bg-gradient-to-b from-[color-mix(in_oklab,var(--table-primary),white_35%)] to-[color-mix(in_oklab,var(--table-primary),black_18%)] text-on-primary",
   blue: TONE.split.className,
   green: TONE.hit.className,
+  red: TONE.stand.className,
   plain: "bg-gradient-to-b from-[#626268] to-[#2c2c30] text-stone-100 [text-shadow:0_1px_1px_rgba(0,0,0,0.5)]",
 };
-const BEVEL_STYLE = { boxShadow: BEVEL };
+export const BEVEL_STYLE = { boxShadow: BEVEL };
 
 /**
  * Split / Double / Hit / Stand in the bar under the table, with a hint button (?)
@@ -190,7 +192,7 @@ export function ActionPad({
               role="alertdialog"
               aria-labelledby="stand-warning"
               onClick={(e) => e.stopPropagation()}
-              className="animate-pop w-full max-w-xs rounded-2xl border border-red-400/50 bg-felt-950/95 px-6 pb-5 pt-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
+              className="animate-pop w-full max-w-xs rounded-2xl border border-red-400/50 bg-gradient-to-b from-[#303033] to-[#121213] px-6 pb-5 pt-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
             >
               <h2 id="stand-warning" className="font-display text-2xl font-semibold text-red-300">
                 Stand on {total}?
@@ -219,12 +221,113 @@ export function ActionPad({
 }
 
 /** The bar under the table: chips and bet buttons while betting, status the rest of the time. */
+/** The bar under the table while bets are open: chips to select, your total, and Clear / Repeat / Deal. Every table's. */
+export function BettingBar({
+  chip,
+  onChip,
+  onDropChip,
+  total,
+  lastTotal,
+  lastBets,
+  mainBet,
+  minBet,
+  ready,
+  onClear,
+  onRepeat,
+  onDeal,
+}: {
+  /** The chip selected for placing on the betting spots (null: none). */
+  chip: number | null;
+  onChip: (chip: number | null) => void;
+  /** A chip dragged onto a betting spot. */
+  onDropChip: (spot: string, chip: number) => void;
+  /** All your bets together, now and last round. */
+  total: number;
+  lastTotal: number;
+  /** Last round's bets in words. */
+  lastBets: string;
+  mainBet: number;
+  minBet: number;
+  ready: boolean;
+  onClear: () => void;
+  onRepeat: () => void;
+  onDeal: () => void;
+}) {
+  return (
+    // Phones: chips on top, then the total and buttons. Wider screens (and phones on
+    // their side, which are short on height) keep it all on one row.
+    <div className="flex flex-col items-center gap-2.5 md:flex-row md:gap-x-8 [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:gap-x-5">
+      <div className="text-center">
+        <div className="flex items-center gap-3">
+          {CHIP_VALUES.map((v) => (
+            <button
+              key={v}
+              onClick={() => onChip(chip === v ? null : v)}
+              onPointerDown={(e) => {
+                const button = e.currentTarget;
+                startDrag(e, { sources: () => [...button.children], accepts: "chip:", onDrop: (spot) => onDropChip(spot, v) });
+              }}
+              title={chip === v ? "Deselect" : `Select ${v}, then click a betting spot (or drag it there)`}
+              className={`touch-none rounded-full transition hover:-translate-y-1 ${
+                chip === v ? "-translate-y-1.5 ring-3 ring-primary ring-offset-2 ring-offset-[#222224]" : ""
+              }`}
+            >
+              <img src={`/assets/chips/chip_${v}.webp`} alt={`${v} chip`} draggable={false} className="h-14 w-14 drop-shadow-lg sm:h-[4.5rem] sm:w-[4.5rem] md:h-20 md:w-20 [@media(max-height:500px)]:h-11 [@media(max-height:500px)]:w-11" />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-5 md:gap-8">
+        <div className="text-center">
+          <div className="text-xs uppercase tracking-wider text-stone-400">Total bet</div>
+          <div className="text-2xl font-bold tabular-nums text-primary">{total.toLocaleString()}</div>
+        </div>
+
+        <div className="flex gap-2">
+          {total > 0 ? (
+            <>
+              <button
+                onClick={() => onClear()}
+                title="Take back all your chips (right-click a spot to take back one)"
+                style={BEVEL_STYLE}
+                className={`${BTN} ${BTN_TONE.plain}`}
+              >
+                Clear
+              </button>
+            </>
+          ) : (
+            lastTotal > 0 && (
+              <button
+                onClick={() => onRepeat()}
+                title={lastBets}
+                style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.blue}`}
+              >
+                Repeat bet <span className="text-xs tabular-nums opacity-75">({lastTotal.toLocaleString()})</span>
+              </button>
+            )
+          )}
+          <button
+            onClick={() => onDeal()}
+            disabled={mainBet < minBet || ready}
+            title={mainBet < minBet ? `Place a main bet of at least ${minBet}` : undefined}
+            style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.gold}`}
+          >
+            {ready ? "Waiting for others…" : "Deal"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BlackjackControls({
   view,
   myUserId,
   send,
   chip,
   onChip,
+  onDropChip,
 }: {
   view: BlackjackView;
   myUserId: number;
@@ -232,6 +335,8 @@ export default function BlackjackControls({
   /** The chip selected for placing on the betting spots (null = none, spots open a chip menu). */
   chip: number | null;
   onChip: (chip: number | null) => void;
+  /** A chip dragged onto a betting spot. */
+  onDropChip: (spot: string, chip: number) => void;
 }) {
   const seatIndex = view.seats.findIndex((s) => s?.userId === myUserId);
   const seat = seatIndex >= 0 ? view.seats[seatIndex] : null;
@@ -240,73 +345,23 @@ export default function BlackjackControls({
 
   // ----- Betting -----
   if (view.phase === "waiting" || view.phase === "betting") {
-    const total = betTotal(seat.bets);
-    const lastTotal = betTotal(seat.lastBets);
     return (
-      // Phones: chips on top, then the total and buttons. Wider screens (and phones on
-      // their side, which are short on height) keep it all on one row.
-      <div className="flex flex-col items-center gap-2.5 md:flex-row md:gap-x-8 [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:gap-x-5">
-        <div className="text-center">
-          <div className="flex items-center gap-3">
-            {CHIP_VALUES.map((v) => (
-              <button
-                key={v}
-                onClick={() => onChip(chip === v ? null : v)}
-                title={chip === v ? "Deselect" : `Select ${v}, then click a betting spot`}
-                className={`rounded-full transition hover:-translate-y-1 ${
-                  chip === v ? "-translate-y-1.5 ring-3 ring-primary ring-offset-2 ring-offset-[#222224]" : ""
-                }`}
-              >
-                <img src={`/assets/chips/chip_${v}.webp`} alt={`${v} chip`} className="h-14 w-14 drop-shadow-lg sm:h-[4.5rem] sm:w-[4.5rem] md:h-20 md:w-20 [@media(max-height:500px)]:h-11 [@media(max-height:500px)]:w-11" />
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-5 md:gap-8">
-          <div className="text-center">
-            <div className="text-xs uppercase tracking-wider text-stone-400">Total bet</div>
-            <div className="text-2xl font-bold tabular-nums text-primary">{total.toLocaleString()}</div>
-          </div>
-
-          <div className="flex gap-2">
-            {total > 0 ? (
-              <>
-                <button
-                  onClick={() => send("bj:undo")}
-                  title="Take back your last chip"
-                  style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.plain}`}
-                >
-                  Undo
-                </button>
-                <button onClick={() => send("bj:clear")} style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.plain}`}>
-                  Clear
-                </button>
-              </>
-            ) : (
-              lastTotal > 0 && (
-                <button
-                  onClick={() => send("bj:repeat")}
-                  title={BET_SPOTS.filter((b) => seat.lastBets[b] > 0)
-                    .map((b) => `${SPOT_INFO[b].label} ${seat.lastBets[b].toLocaleString()}`)
-                    .join(", ")}
-                  style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.blue}`}
-                >
-                  Repeat bet <span className="text-xs tabular-nums opacity-75">({lastTotal.toLocaleString()})</span>
-                </button>
-              )
-            )}
-            <button
-              onClick={() => send("bj:ready")}
-              disabled={seat.bets.main < BJ_RULES.minBet || seat.ready}
-              title={seat.bets.main < BJ_RULES.minBet ? `Place a main bet of at least ${BJ_RULES.minBet}` : undefined}
-              style={BEVEL_STYLE} className={`${BTN} ${BTN_TONE.gold}`}
-            >
-              {seat.ready ? "Waiting for others…" : "Deal"}
-            </button>
-          </div>
-        </div>
-      </div>
+      <BettingBar
+        chip={chip}
+        onChip={onChip}
+        onDropChip={onDropChip}
+        total={betTotal(seat.bets)}
+        lastTotal={betTotal(seat.lastBets)}
+        lastBets={BET_SPOTS.filter((b) => seat.lastBets[b] > 0)
+          .map((b) => `${SPOT_INFO[b].label} ${seat.lastBets[b].toLocaleString()}`)
+          .join(", ")}
+        mainBet={seat.bets.main}
+        minBet={BJ_RULES.minBet}
+        ready={seat.ready}
+        onClear={() => send("bj:clear")}
+        onRepeat={() => send("bj:repeat")}
+        onDeal={() => send("bj:ready")}
+      />
     );
   }
 
@@ -386,7 +441,7 @@ function InsurancePrompt({
             role="dialog"
             aria-modal="true"
             aria-labelledby="insurance-title"
-            className="animate-pop relative w-full max-w-sm overflow-hidden rounded-2xl border border-primary/50 bg-felt-950/95 px-6 pb-6 pt-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
+            className="animate-pop relative w-full max-w-sm overflow-hidden rounded-2xl border border-primary/50 bg-gradient-to-b from-[#303033] to-[#121213] px-6 pb-6 pt-5 text-center shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
           >
             <button
               onClick={() => setHelp((h) => !h)}
