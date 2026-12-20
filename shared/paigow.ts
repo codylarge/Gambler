@@ -88,7 +88,7 @@ export const PG_TIMING = {
   /** Bots take this long (give or take) to set theirs. */
   botSetMs: 2_000,
   /** Once everyone's set, how long the results stay up before the table opens for the next round. */
-  doneMs: 5_000,
+  doneMs: 6_500,
 };
 
 /** A Pai Gow card: one of the 52, or the joker. */

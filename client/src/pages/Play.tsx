@@ -20,6 +20,8 @@ import { preloadCards } from "../components/PlayingCard";
 import { formatNet, netColor } from "../format";
 import BlackjackControls from "../games/blackjack/BlackjackControls";
 import BlackjackTable from "../games/blackjack/BlackjackTable";
+import { blackjackSummary } from "../games/blackjack/roundSummary";
+import RoundSummary from "../components/RoundSummary";
 import { emitAck, useTableWatch, useTakeSeat } from "../realtime";
 import PaiGowPlay from "../games/paigow/PaiGowPlay";
 import { socket, useSession } from "../socket";
@@ -162,12 +164,26 @@ function PlayView({ gameId, name }: { gameId: string; name: string }) {
 
       {chipMenu}
 
+      <Summary summary={snap ? blackjackSummary(snap.view, myId) : null} />
+
       {toast && (
         <div className="animate-pop fixed bottom-28 left-1/2 -translate-x-1/2 rounded-lg border border-red-400/30 bg-red-950/90 px-4 py-2 text-sm text-red-200 shadow-xl">
           {toast}
         </div>
       )}
     </div>
+  );
+}
+
+/** The round summary popup, once a round's settled. */
+function Summary({ summary }: { summary: ReturnType<typeof blackjackSummary> }) {
+  return (
+    <RoundSummary
+      roundKey={summary?.key ?? ""}
+      lines={summary?.lines ?? null}
+      total={summary?.total ?? 0}
+      jackpot={summary?.jackpot}
+    />
   );
 }
 

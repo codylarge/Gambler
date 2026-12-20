@@ -40,7 +40,7 @@ export const BJ_TIMING = {
   /** Pause between dealer cards. */
   dealerStepMs: 900,
   /** How long results stay on the table before the next round: this for one player... */
-  resultsMs: 1_000,
+  resultsMs: 2_500,
   /** ...plus this for each additional player at the table. */
   resultsPerExtraPlayerMs: 500,
   /** Extra time on top when playing alone. */

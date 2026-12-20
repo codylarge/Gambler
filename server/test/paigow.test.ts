@@ -29,6 +29,7 @@ import {
   mainOutcome,
   rankHigh,
 } from "../../shared/paigowHands.js";
+import { JACKPOT_EXTRA_MS } from "../../shared/wins.js";
 import { fortuneHand } from "../src/tables/fortuneHand.js";
 import { PaiGowTable } from "../src/tables/paiGowTable.js";
 
@@ -240,7 +241,7 @@ describe("Pai Gow round", () => {
       // Once the round's over, everyone's hand is turned up.
       assert.ok(t.view(999).sets[3]!.high.every((c) => c !== null));
 
-      mock.timers.tick(PG_TIMING.doneMs);
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS); // longer if the bot hit a big side bet
       const next = t.view(1);
       assert.equal(next.phase, "waiting");
       assert.deepEqual(next.dealer, []);
@@ -537,7 +538,7 @@ describe("Pai Gow betting", () => {
       assert.deepEqual(settled.find((x) => x.userId === 1), { userId: 1, net: r.net });
       assert.ok(v.results[2], "the bot's settled too");
 
-      mock.timers.tick(PG_TIMING.doneMs);
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS); // longer if the bot hit a big side bet
       assert.equal(t.view(1).seats[3]!.bets.main, 0, "bets come off between rounds");
       assert.equal(t.repeatBet(1), null);
       assert.equal(t.view(1).seats[3]!.bets.main, 100);
@@ -779,6 +780,29 @@ describe("Fortune Bonus", () => {
       const net = Object.fromEntries(settled.map((s) => [s.userId, s.net]));
       assert.deepEqual(net, { 1: 270, 2: 5, 3: 0 });
       for (const id of [1, 2, 3]) t.leave(id);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("bots bet on the side bets now and then", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const seen = { aceHigh: new Set<number>(), fortuneBonus: new Set<number>() };
+      for (let n = 0; n < 40; n++) {
+        const t = newTable();
+        sitAndBet(t, 1);
+        for (let i = 0; i < 5; i++) t.addBot();
+        t.ready(1);
+        for (const s of t.view(1).seats) {
+          if (!s!.bot) continue;
+          assert.equal(s!.bets.main, 100);
+          seen.aceHigh.add(s!.bets.aceHigh);
+          seen.fortuneBonus.add(s!.bets.fortuneBonus);
+        }
+        t.leave(1);
+      }
+      for (const amounts of Object.values(seen)) assert.deepEqual([...amounts].sort(), [0, 10]);
     } finally {
       mock.timers.reset();
     }

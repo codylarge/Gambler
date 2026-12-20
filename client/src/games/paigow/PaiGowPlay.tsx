@@ -12,6 +12,8 @@ import { useTableTheme } from "../../tableTheme";
 import { HandSettingContext, useHandSetting } from "./handSetting";
 import MyCards from "./MyCards";
 import PaiGowTable from "./PaiGowTable";
+import RoundSummary from "../../components/RoundSummary";
+import { paiGowSummary } from "./roundSummary";
 
 /**
  * The full-screen Pai Gow table. Being on this page = being seated, as at blackjack.
@@ -120,6 +122,18 @@ export default function PaiGowPlay({ gameId, name }: { gameId: string; name: str
       </footer>
 
       {chipMenu}
+
+      {(() => {
+        const summary = paiGowSummary(snap?.view ?? null, myId);
+        return (
+          <RoundSummary
+            roundKey={summary?.key ?? ""}
+            lines={summary?.lines ?? null}
+            total={summary?.total ?? 0}
+            jackpot={summary?.jackpot}
+          />
+        );
+      })()}
 
       {toast && (
         <div className="animate-pop fixed bottom-28 left-1/2 -translate-x-1/2 rounded-lg border border-red-400/30 bg-red-950/90 px-4 py-2 text-sm text-red-200 shadow-xl">

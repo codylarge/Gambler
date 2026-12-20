@@ -1,4 +1,4 @@
-import { ACE_HIGH_PAYS, FORTUNE_PAYS, PG_BET_SPOTS, PG_RULES, PG_SPOT_NAMES, pgBetTotal, type PaiGowView, type PgResult } from "../../../../shared/paigow";
+import { PG_BET_SPOTS, PG_RULES, PG_SPOT_NAMES, pgBetTotal, type PaiGowView, type PgResult } from "../../../../shared/paigow";
 
 import { emitAck } from "../../realtime";
 import { BettingBar, BEVEL_STYLE, BTN_TONE, GLOSS } from "../blackjack/BlackjackControls";
@@ -8,34 +8,11 @@ import type { PgOutcome } from "../../../../shared/paigowHands";
 import { useHandSettingContext, type HandSetting } from "./handSetting";
 import { PgPlayingCard } from "./PgCards";
 
-/** What happened to your bets, in words. */
+/** The round's result, in short (the round summary has each bet). */
 function resultText(r: PgResult) {
-  const parts = [mainText(r)];
-  const a = r.aceHigh;
-  if (a)
-    parts.push(
-      a.kind
-        ? `Ace High won ${a.net.toLocaleString()} (${ACE_HIGH_PAYS[a.kind]} to 1)`
-        : `Ace High lost ${a.bet.toLocaleString()}`,
-    );
-  const f = r.fortune;
-  if (f)
-    parts.push(
-      f.kind
-        ? `Fortune Bonus won ${f.net.toLocaleString()} (${FORTUNE_PAYS[f.kind].name}, ${FORTUNE_PAYS[f.kind].pays} to 1)`
-        : `Fortune Bonus lost ${f.bet.toLocaleString()}`,
-    );
-  for (const e of r.envy) parts.push(`Envy won ${e.won.toLocaleString()} (${e.username}: ${FORTUNE_PAYS[e.kind].name})`);
-  return parts.join(" · ");
-}
-
-function mainText(r: PgResult) {
-  if (r.outcome === "surrender") return `You surrendered. You lost ${Math.abs(r.mainNet).toLocaleString()}`;
-  if (r.acePush) return "Dealer has ace-high pai gow. Push";
-  const hands = `High ${r.high ? "won" : "lost"}, low ${r.low ? "won" : "lost"}`;
-  if (r.outcome === "win") return `You won ${r.mainNet.toLocaleString()} · ${hands}`;
-  if (r.outcome === "lose") return `You lost ${Math.abs(r.mainNet).toLocaleString()} · ${hands}`;
-  return `Push. Your bet is returned · ${hands}`;
+  if (r.net > 0) return `You won ${r.net.toLocaleString()}`;
+  if (r.net < 0) return `You lost ${Math.abs(r.net).toLocaleString()}`;
+  return r.outcome === "push" ? "Push. Your bet is returned" : "You broke even";
 }
 
 /**

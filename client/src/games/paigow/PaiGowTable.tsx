@@ -15,7 +15,7 @@ import { usePhone } from "../../useMediaQuery";
 // ---- Pai Gow: the table ----
 // "Dealer" at the top with the dealer's cards, and six seats round the curve, each
 // with its player's name plate once taken. Each seat has, from the middle of the
-// table out to the player: the main bet with the side bets a little above it either
+// table out to the player: the main bet with the side bets a little below it either
 // side (Ace High on the left, Fortune Bonus on the right), then the boxes the player
 // sets their hands in: L (the two-card low hand) and H (the five-card high hand).
 //
@@ -46,7 +46,7 @@ const DEALT_STEP = 0.27;
 /** The dealer's cards are face up for everyone to read, so they're spread wider. */
 const DEALER_CARD_W = 60;
 const DEALER_STEP = 0.55;
-const SEAT_W = 200; // the row of bets, the widest part of a seat
+const SEAT_W = 200; // the room each seat is given
 const SEAT_H = 355; // bets, both boxes and the name plate, with a little to spare
 /** Your seat while it's grown, exactly: its bets tucked away into a line. */
 const GROWN_H = 267;
@@ -55,7 +55,7 @@ const PHONE_GROWN_H = 236;
 /** The phone's buttons: their height, and the gap under them. */
 const PHONE_BUTTONS_H = 48;
 /** Each column beside a phone's low hand (the main bet's width, so the hand stays centred). */
-const PHONE_BETS_W = 66; // MAIN_SPOT
+const PHONE_BETS_W = 66;
 /** The side bets there are a little smaller, so the two of them fit by the low hand without crowding it. */
 const PHONE_SIDE_SPOT = 44;
 /** The name plate's part of those heights. */
@@ -68,8 +68,14 @@ const TAG_SCALE = 12 / 14;
 const MY_TAG_SCALE = 16 / 14;
 /** How far down the felt your seat goes while it's grown (percent): right down by the edge, leaving room for a second line on the name plate. */
 const GROWN_Y = 96.5;
-const MAIN_SPOT = 66;
-const SIDE_SPOT = 54;
+const MAIN_SPOT = 84;
+const SIDE_SPOT = 64;
+/** The side bets' middles are this far below the main bet's, with this much space between them. */
+const SIDE_DROP = 22;
+const SIDE_SPACE = 16;
+const SIDE_X = Math.sqrt(((MAIN_SPOT + SIDE_SPOT) / 2 + SIDE_SPACE) ** 2 - SIDE_DROP ** 2);
+/** How far a seat reaches either side of its middle (to the side bets' far edges). */
+const SEAT_REACH = SIDE_X + SIDE_SPOT / 2;
 
 /** Width of a box that holds n overlapping cards. */
 const boxW = (cards: number) => CARD_W * (1 + CARD_STEP * (cards - 1)) + 18;
@@ -455,15 +461,15 @@ function NamePlate({
   );
 }
 
-/** Win / Push / Lose, and how much, by a player's name once the round's over. */
+/** What they won (+, green) or lost (−, red), or Push (grey), by a player's name once the round's over. */
 function ResultTag({ result }: { result: PgResult }) {
   const style =
     result.net > 0 ? "bg-emerald-500 text-white" : result.net < 0 ? "bg-red-600 text-white" : "bg-stone-500 text-white";
   const text =
     result.net > 0
-      ? `Win +${result.net.toLocaleString()}`
+      ? `+${result.net.toLocaleString()}`
       : result.net < 0
-        ? `Lose −${Math.abs(result.net).toLocaleString()}`
+        ? `−${Math.abs(result.net).toLocaleString()}`
         : result.outcome === "push"
           ? "Push"
           : "Even";
@@ -490,15 +496,21 @@ function SpotChips({ amount, className }: { amount: number; className: string })
   );
 }
 
-/** A seat's three betting spots, the side bets a little higher than the main bet. */
+/**
+ * A seat's three betting spots: the main bet, with Ace High to its left and the Fortune
+ * Bonus to its right, both a little lower. Takes up only the main bet's room; the side
+ * bets hang out either side.
+ */
 function BetsRow({ bets, onSpot }: { bets?: PaiGowSeat["bets"]; onSpot?: PgSpotHandler }) {
+  const middle = (MAIN_SPOT - SIDE_SPOT) / 2;
+  const top = middle + SIDE_DROP;
   return (
-    <div className="flex items-start gap-2" style={{ paddingTop: SIDE_SPOT * 0.45 }}>
-      <div style={{ marginTop: -SIDE_SPOT * 0.45 }}>
+    <div className="relative z-10" style={{ width: MAIN_SPOT, height: MAIN_SPOT }}>
+      <div className="absolute" style={{ left: middle - SIDE_X, top }}>
         <BetSpot spot="aceHigh" amount={bets?.aceHigh} onSpot={onSpot} />
       </div>
       <BetSpot spot="main" amount={bets?.main} onSpot={onSpot} />
-      <div style={{ marginTop: -SIDE_SPOT * 0.45 }}>
+      <div className="absolute" style={{ left: middle + SIDE_X, top }}>
         <BetSpot spot="fortuneBonus" amount={bets?.fortuneBonus} onSpot={onSpot} />
       </div>
     </div>
@@ -548,7 +560,14 @@ function BetsLine({ bets }: { bets: PaiGowSeat["bets"] }) {
                 aria-label="Your bets"
                 className="animate-pop rounded-2xl border border-white/20 bg-[#1b1b1d] px-6 pb-6 pt-4 shadow-2xl"
               >
-                <div style={{ zoom: 1.3 }}>
+                {/* Room for the side bets, which hang out either side and below. */}
+                <div
+                  style={{
+                    zoom: 1.3,
+                    paddingInline: SEAT_REACH - MAIN_SPOT / 2,
+                    paddingBottom: SIDE_DROP + SIDE_SPOT / 2 - MAIN_SPOT / 2,
+                  }}
+                >
                   <BetsRow bets={bets} />
                 </div>
               </div>
@@ -645,7 +664,7 @@ function SeatLayout({
           <BetsLine bets={seat.bets} />
         ) : (
           // Only where someone's sitting; an open seat just keeps the space.
-          <div className={seat ? "" : "invisible"}>
+          <div className={`relative z-10 ${seat ? "" : "invisible"}`}>
             <BetsRow bets={seat?.bets} onSpot={onSpot} />
           </div>
         ))}
@@ -653,7 +672,7 @@ function SeatLayout({
         {phone ? (
           <div className="flex items-center gap-2">
             <div className="flex justify-center" style={{ width: PHONE_BETS_W }}>
-              <BetSpot spot="main" amount={seat?.bets.main} />
+              <BetSpot spot="main" amount={seat?.bets.main} size={PHONE_BETS_W} />
             </div>
             <HandBox box="L" label="Low hand (2 cards)" cards={boxCards("L")} />
             <div className="flex flex-col items-center gap-1.5" style={{ width: PHONE_BETS_W }}>
@@ -662,16 +681,12 @@ function SeatLayout({
             </div>
           </div>
         ) : (
-          <div className="relative">
-            <HandBox box="L" label="Low hand (2 cards)" cards={boxCards("L")} />
-            {/* Level with the box's top, clear of the cards when they're dealt across both boxes. */}
-            {envy && <EnvyToken won={envyTotal(result)} className="top-0" />}
-          </div>
+          <HandBox box="L" label="Low hand (2 cards)" cards={boxCards("L")} />
         )}
         <div className="relative">
           <HandBox box="H" label="High hand (5 cards)" cards={boxCards("H")} />
-          {/* On a phone the side bets are by the low hand, so it goes by this one. */}
-          {phone && envy && <EnvyToken won={envyTotal(result)} className="top-1/2 -mt-5.5" />}
+          {/* By this one, since the side bets come down by the low hand. */}
+          {envy && <EnvyToken won={envyTotal(result)} className="top-1/2 -mt-5.5" />}
         </div>
         {stack && (
           <div
@@ -752,7 +767,7 @@ function oddsWidth(spots: SeatSpot[], scale: number, w: number, h: number) {
   // Points round the top and sides of each seat.
   const edge = spots.flatMap((p) => {
     const rot = (p.rot * Math.PI) / 180;
-    const [half, tall] = [(SEAT_W / 2) * scale, SEAT_H * scale];
+    const [half, tall] = [SEAT_REACH * scale, SEAT_H * scale];
     return Array.from({ length: 21 }, (_, i) => i / 20)
       .flatMap((f) => [[-half, tall * f], [half, tall * f], [half * (2 * f - 1), tall]])
       .map(([across, up]) => ({
@@ -760,11 +775,10 @@ function oddsWidth(spots: SeatSpot[], scale: number, w: number, h: number) {
         y: (p.y / 100) * h + across * Math.sin(rot) - up * Math.cos(rot),
       }));
   });
-  const cx = (ODDS_X[0] / 100) * w; // the right one mirrors it
   const top = (ODDS_TOP / 100) * h;
   let width = Math.min(w * 0.22, (((ODDS_BOTTOM - ODDS_TOP) / 100) * h) / ODDS_RATIO);
   const touches = () =>
-    edge.some((e) => Math.abs(e.x - cx) < width / 2 + CLEAR && e.y > top - CLEAR && e.y < top + width * ODDS_RATIO + CLEAR);
+    edge.some((e) => ODDS_X.some((x) => Math.abs(e.x - (x / 100) * w) < width / 2 + CLEAR) && e.y > top - CLEAR && e.y < top + width * ODDS_RATIO + CLEAR);
   while (width > 50 && touches()) width -= 2;
   return width;
 }

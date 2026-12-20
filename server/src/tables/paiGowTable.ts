@@ -38,6 +38,9 @@ interface Hooks {
 
 /** What each test bot bets per round. */
 const BOT_BET = 100;
+/** Each side bet, a bot plays this often (and for this much), as at blackjack. */
+const BOT_SIDE_BET_CHANCE = 0.35;
+const BOT_SIDE_BET = 10;
 
 /** The most reshuffles a rigged deal will try (it usually takes a few hundred at worst). */
 const RIG_TRIES = 50_000;
@@ -222,8 +225,9 @@ export class PaiGowTable {
     this.shuffleAndDeal();
     // Rigged: shuffle again until it comes out right (still one real deck).
     for (let n = 0; n < RIG_TRIES && !this.rigSatisfied(); n++) this.shuffleAndDeal();
-    // Bots always bet; people play if they've put a bet down.
-    for (const s of this.seats) if (s?.bot) s.bets.main = BOT_BET;
+    // Bots always bet (now and then on the side bets too); people play if they've put a bet down.
+    const side = () => (this.random() < BOT_SIDE_BET_CHANCE ? BOT_SIDE_BET : 0);
+    for (const s of this.seats) if (s?.bot) s.bets = { main: BOT_BET, aceHigh: side(), fortuneBonus: side() };
     this.inRound = this.seats.map((s) => !!s && s.bets.main >= PG_RULES.minBet);
     this.sets = this.seats.map(() => null);
     this.dealerSet = null;

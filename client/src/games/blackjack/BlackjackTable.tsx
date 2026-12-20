@@ -120,7 +120,8 @@ export function statusText(view: BlackjackView, myUserId?: number, seconds?: num
     case "dealer":
       return "Dealer's turn";
     case "settled":
-      if (view.dealerTotal === 22) return "Dealer 22: hands push";
+      // Only Free Bet pushes on a 22; anywhere else it is a bust like any other.
+      if (view.dealerTotal === 22 && BJ_VARIANTS[view.variant].freeBet) return "Dealer 22: hands push";
       if (view.dealerTotal != null && view.dealerTotal > 21) return "Dealer busts!";
       if (view.dealer.length === 2 && view.dealerTotal === 21) return "Dealer has Blackjack";
       return `Dealer has ${view.dealerTotal}`;
