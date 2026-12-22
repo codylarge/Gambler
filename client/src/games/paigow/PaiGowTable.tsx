@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { envyTotal, PG_RULES, PG_SPOT_NAMES, PG_TIMING, stackLandsAt, type PaiGowSeat, type PaiGowView, type PgBetSpot, type PgCard, type PgResult, pgWonBets } from "../../../../shared/paigow";
 import { aceHighPaiGow } from "../../../../shared/paigowHands";
 import { chipFor } from "../blackjack/BlackjackTable";
-import AceHighBanner from "../../components/AceHighBanner";
 import JackpotBanner from "../../components/JackpotBanner";
 import type { PaiGowSnapshot } from "../../realtime";
 import { themeVars } from "../../tableTheme";
@@ -68,6 +67,8 @@ const TAG_SCALE = 12 / 14;
 const MY_TAG_SCALE = 16 / 14;
 /** How far down the felt your seat goes while it's grown (percent): right down by the edge, leaving room for a second line on the name plate. */
 const GROWN_Y = 96.5;
+/** A wide table shorter than this (px) is laid out for a phone held sideways. */
+const SHORT_FELT_H = 320;
 const MAIN_SPOT = 84;
 const SIDE_SPOT = 64;
 /** The side bets' middles are this far below the main bet's, with this much space between them. */
@@ -193,21 +194,6 @@ export function useTableClock(snap: PaiGowSnapshot | null) {
     remainingMs: Math.max(0, timer.remainingMs - passed),
     elapsedMs: timer.totalMs - timer.remainingMs + passed,
   };
-}
-
-/** How long "Ace High" stays up. */
-const ACE_HIGH_BANNER_MS = 4_000;
-
-/** True for a few seconds once the dealer lays out an ace high. */
-function useAceHighBanner(view: PaiGowView | null) {
-  const round = view?.dealerSet && aceHighPaiGow(view.dealerSet) ? view.round : null;
-  const [over, setOver] = useState<number | null>(null);
-  useEffect(() => {
-    if (round === null) return;
-    const id = setTimeout(() => setOver(round), ACE_HIGH_BANNER_MS);
-    return () => clearTimeout(id);
-  }, [round]);
-  return round !== null && over !== round;
 }
 
 /** How long the seats take to close up (a fade, then a slide), with a little to spare. */
@@ -713,6 +699,9 @@ function SeatLayout({
 }
 
 /** The dealer's place: the word, with their cards (face up) under it once dealt. */
+/** How much the dealer's laid-out hand grows when you hover over it. */
+const DEALER_ZOOM = 1.8;
+
 function DealerArea({
   cards,
   set,
@@ -723,13 +712,26 @@ function DealerArea({
   set: { high: PgCard[]; low: PgCard[] } | null;
   labelClass?: string;
 }) {
+  // Hovering over the laid-out hand (or tapping it, on a touch screen) blows it up to read.
+  const [zoomed, setZoomed] = useState(false);
+  const big = zoomed && !!set;
   return (
     <div className="flex flex-col items-center gap-2">
       <p className={`text-center uppercase tracking-[0.3em] text-secondary/80 ${labelClass}`}>Dealer</p>
       {/* Keeps the cards' room even before the deal, so nothing jumps. */}
-      <div style={{ "--cw": `${DEALER_CARD_W}px`, height: DEALER_CARD_W * (243 / 167) } as CSSProperties}>
+      <div className="relative" style={{ "--cw": `${DEALER_CARD_W}px`, height: DEALER_CARD_W * (243 / 167) } as CSSProperties}>
+        {set && aceHighPaiGow(set) && <DealerAceHighToken />}
         {set ? (
-          <div className="flex flex-col items-center gap-1.5">
+          <div
+            className={`flex cursor-zoom-in flex-col items-center gap-1.5 rounded-xl p-1.5 transition-[transform,background-color,box-shadow] duration-200 ease-out ${
+              big ? "relative z-30 cursor-zoom-out bg-black/60 shadow-[0_8px_30px_rgba(0,0,0,0.7)]" : ""
+            }`}
+            style={{ transform: big ? `scale(${DEALER_ZOOM})` : undefined, transformOrigin: "top center", margin: "-0.375rem" }}
+            onPointerEnter={(e) => e.pointerType === "mouse" && setZoomed(true)}
+            onPointerLeave={(e) => e.pointerType === "mouse" && setZoomed(false)}
+            onPointerUp={(e) => e.pointerType !== "mouse" && setZoomed((z) => !z)}
+            title={big ? undefined : "Hover to see the dealer's hand up close"}
+          >
             <div aria-label="Dealer's high hand">
               <CardRow cards={set.high} step={DEALER_STEP} />
             </div>
@@ -742,6 +744,19 @@ function DealerArea({
         )}
       </div>
     </div>
+  );
+}
+
+/** Put by the dealer's hand when they lay out an ace high (all hands push): like the envy token, twice the size. */
+function DealerAceHighToken() {
+  return (
+    <img
+      src="/assets/bets/dealer_ace_high.webp"
+      alt="Dealer ace high: all hands push"
+      title="Ace high: all hands push"
+      draggable={false}
+      className="animate-pop absolute left-full top-1/2 ml-3 h-22 w-22 max-w-none -translate-y-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]"
+    />
   );
 }
 
@@ -823,6 +838,7 @@ export default function PaiGowTable({
   compact = false,
   onMoveSeat,
   onSpot,
+  onNarrow,
 }: {
   snap: PaiGowSnapshot | null;
   myUserId?: number;
@@ -832,6 +848,8 @@ export default function PaiGowTable({
   onMoveSeat?: (seat: number) => void;
   /** Clicks on your betting spots between rounds (the play page passes this). */
   onSpot?: PgSpotHandler;
+  /** Told whether the table's laid out narrow (a phone, or an upright tablet): your End turn buttons go on the table then. */
+  onNarrow?: (narrow: boolean) => void;
 }) {
   const feltRef = useRef<HTMLDivElement>(null);
   const [felt, setFelt] = useState({ w: 0, h: 0 });
@@ -850,6 +868,10 @@ export default function PaiGowTable({
   const phone = usePhone();
   const { remainingMs, elapsedMs } = useTableClock(snap);
   const narrow = felt.w > 0 && (felt.w < 640 || felt.h > felt.w * 0.85);
+  useEffect(() => onNarrow?.(narrow), [narrow, onNarrow]);
+  // A wide but very short table (a phone held sideways): no room for the print, and the
+  // status pill goes out to the left so it doesn't sit on your seat.
+  const short = !compact && !narrow && felt.h > 0 && felt.h < SHORT_FELT_H;
   // Where on the felt the print and status pill are. The dealer's cards are sized to
   // come down to just above them, and your hand to start just below.
   const statusRef = useRef<HTMLDivElement>(null);
@@ -862,7 +884,7 @@ export default function PaiGowTable({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [felt.w, felt.h, narrow]);
+  }, [felt.w, felt.h, narrow, short]);
   const style = themeVars("pai-gow");
   const seats = view?.seats ?? Array<PaiGowSeat | null>(PG_RULES.seats).fill(null);
   const taken = seats.filter(Boolean).length;
@@ -879,13 +901,7 @@ export default function PaiGowTable({
   const myMoves: SeatMoves | undefined =
     myIndex >= 0 && betweenRounds && onMoveSeat ? { left: moveTo(openToward(1)), right: moveTo(openToward(-1)) } : undefined;
   const mySpots = myIndex >= 0 && betweenRounds ? onSpot : undefined;
-  // The dealer's ace high is announced to the whole table; a jackpot waits its turn.
-  const aceHighBanner = useAceHighBanner(view);
-  const banner = aceHighBanner ? (
-    <AceHighBanner />
-  ) : (
-    view?.phase === "done" && <JackpotBanner bets={pgWonBets(view.seats, view.results)} />
-  );
+  const banner = view?.phase === "done" && <JackpotBanner bets={pgWonBets(view.seats, view.results)} />;
   const flashing = view?.phase === "dealing" && view.start != null && elapsedMs < PG_TIMING.flashMs;
 
   /** What to show in seat k's boxes right now. */
@@ -903,7 +919,7 @@ export default function PaiGowTable({
     return { kind: "stack", cards };
   };
   /** Whether seat k holds an envy token: from when their cards land to the end of the round. */
-  const hasEnvy = (k: number) => !!seats[k]?.bets.fortuneBonus && !!view?.inRound[k] && !betweenRounds && stackLanded(view, k, elapsedMs);
+  const hasEnvy = (k: number) => (seats[k]?.bets.fortuneBonus ?? 0) >= PG_RULES.envyMinBet && !!view?.inRound[k] && !betweenRounds && stackLanded(view, k, elapsedMs);
   const dealerCards = view && view.dealer.length && stackLanded(view, PG_RULES.seats, elapsedMs) ? view.dealer : [];
   // Once the deal's done, the empty seats go and the rest close up round you.
   const collapsed = view?.phase === "setting" || view?.phase === "done";
@@ -916,8 +932,10 @@ export default function PaiGowTable({
     const dealerScale = felt.h ? Math.max(0.3, Math.min(dealerRoom / DEALER_H, (0.9 * felt.w) / DEALER_SET_W)) : 1;
     // On a phone, your buttons go up here, between the status and your hand.
     const phoneSeat = phone && grown;
+    // Your buttons go up here too (on a tablet as well): there's no room beside your cards below.
+    const buttonsUp = grown;
     const buttonsTop = (middle.bottom || 0.4 * felt.h) + 8;
-    const seatTop = buttonsTop + (phoneSeat ? PHONE_BUTTONS_H : 0);
+    const seatTop = buttonsTop + (buttonsUp ? PHONE_BUTTONS_H : 0);
     // Its natural height, with the note under it (or room for a second line on the name plate).
     const seatH = (phoneSeat ? PHONE_GROWN_H : grown ? GROWN_H : SEAT_H) + (taken > 1 ? 40 : 18);
     const seatScale = felt.h
@@ -932,7 +950,7 @@ export default function PaiGowTable({
         className="relative h-full w-full overflow-hidden rounded-t-[1.75rem] rounded-b-[50%_14%] border-[6px] border-[#150d08] felt-charcoal bj-table shadow-[inset_0_0_60px_rgba(0,0,0,0.55),0_12px_30px_rgba(0,0,0,0.5)]"
         style={style}
       >
-        <div className="absolute left-1/2 -translate-x-1/2" style={{ top: `${DEALER_TOP}%` }}>
+        <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ top: `${DEALER_TOP}%` }}>
           <div style={{ zoom: dealerScale }}>
             <DealerArea cards={dealerCards} set={view?.dealerSet ?? null} labelClass="text-lg" />
           </div>
@@ -953,7 +971,7 @@ export default function PaiGowTable({
           {!grown && <Print className="px-3 text-[clamp(10px,2.6vw,17px)]" />}
           <Status text={status} className="text-xs sm:text-sm" />
         </div>
-        {phoneSeat && setting?.active && (
+        {buttonsUp && setting?.active && (
           <div className="bj-plain absolute inset-x-0 flex justify-center" style={{ top: buttonsTop }}>
             <TurnButtons setting={setting} row />
           </div>
@@ -991,7 +1009,7 @@ export default function PaiGowTable({
   // Seats as big as fits (worked out for the full table, so they don't change size
   // when it closes up): not overlapping a neighbour, and below the print.
   // The name plates keep one size, whatever the seats'.
-  const tag = (k: number) => (compact ? 0.5 : k === myIndex ? MY_TAG_SCALE : TAG_SCALE);
+  const tag = (k: number) => (compact ? 0.5 : short ? 0.7 : k === myIndex ? MY_TAG_SCALE : TAG_SCALE);
   let seatScale = 1.2;
   if (felt.h) {
     for (const p of fullSpots) {
@@ -1053,7 +1071,7 @@ export default function PaiGowTable({
       className="relative h-full w-full overflow-hidden rounded-t-[2.5rem] rounded-b-[50%_38%] border-[10px] border-[#150d08] felt-charcoal bj-table shadow-[inset_0_0_90px_rgba(0,0,0,0.55),0_20px_50px_rgba(0,0,0,0.5)]"
       style={style}
     >
-      <div className="absolute left-1/2 -translate-x-1/2" style={{ top: `${DEALER_TOP}%` }}>
+      <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ top: `${DEALER_TOP}%` }}>
         <div style={{ zoom: dealerScale }}>
         <DealerArea cards={dealerCards} set={view?.dealerSet ?? null} labelClass={compact ? "text-sm" : "text-lg"} />
         </div>
@@ -1068,11 +1086,20 @@ export default function PaiGowTable({
         ))}
 
       <div ref={statusRef} className="pointer-events-none absolute inset-x-0 top-[33%] text-center">
-        <Print
-          className={`whitespace-nowrap tracking-[0.15em] ${compact ? "text-[clamp(0.5rem,0.85vw,0.7rem)]" : "text-[clamp(0.7rem,1.2vw,1.05rem)]"}`}
-        />
-        <Status text={status} className={compact ? "mt-2 text-xs" : "mt-4 text-sm md:text-base"} />
+        {!short && (
+          <>
+            <Print
+              className={`whitespace-nowrap tracking-[0.15em] ${compact ? "text-[clamp(0.5rem,0.85vw,0.7rem)]" : "text-[clamp(0.7rem,1.2vw,1.05rem)]"}`}
+            />
+            <Status text={status} className={compact ? "mt-2 text-xs" : "mt-4 text-sm md:text-base"} />
+          </>
+        )}
       </div>
+      {short && (
+        <div className="pointer-events-none absolute left-[4%] top-[55%] max-w-[28%] -translate-y-1/2">
+          <Status text={status} className="w-auto! text-center text-xs" />
+        </div>
+      )}
 
       {spots.map((p, k) => {
         const gone = collapsed && !seats[k];

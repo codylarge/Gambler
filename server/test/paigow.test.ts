@@ -301,7 +301,7 @@ describe("Pai Gow round", () => {
     }
   });
 
-  test("the clock stops once everyone else leaves", () => {
+  test("the ready-up clock stops once everyone else leaves; the setting clock runs for someone who walked out", () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
     try {
       const t = newTable();
@@ -317,10 +317,11 @@ describe("Pai Gow round", () => {
       mock.timers.tick(dealDurationMs());
       assert.equal(t.view(1).phase, "setting");
       assert.ok(t.view(1).timer);
+      assert.equal(setHouseWay(t, 1), null);
       t.leave(2);
-      assert.equal(t.view(1).timer, null, "no setting clock");
-      mock.timers.tick(PG_TIMING.settingMs * 2);
-      assert.equal(t.view(1).phase, "setting");
+      assert.ok(t.view(1).timer, "player 2's hand waits for them till time's up");
+      mock.timers.tick(PG_TIMING.settingMs);
+      assert.equal(t.view(1).phase, "done");
       t.leave(1);
     } finally {
       mock.timers.reset();
@@ -562,10 +563,49 @@ describe("Pai Gow betting", () => {
       giveDealer(t, ...DULL);
       assert.equal(t.surrender(1), null);
       t.leave(2);
-      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled on leaving");
-      assert.equal(t.view(1).phase, "done");
+      assert.equal(settled.length, 0, "player 2's hand stays in, in case they come back");
+      assert.ok(t.view(1).seats[2], "their seat's kept");
+      mock.timers.tick(PG_TIMING.settingMs);
+      const v = t.view(1);
+      assert.equal(v.phase, "done");
+      assert.equal(v.sets[2]!.high.length, 5, "set the house way at the last moment");
       assert.deepEqual(settled.find((x) => x.userId === 1), { userId: 1, net: -50 });
+      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled like anyone");
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
+      assert.equal(t.view(1).seats[2], null, "and gone once the round's over");
       t.leave(1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("walking out alone mid-round: the hand plays out when time's up, unless they come back", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const settled: { userId: number; net: number }[] = [];
+      const t = newTable(settled);
+      sitAndBet(t, 1);
+      t.addBet(1, 10, "fortuneBonus");
+      t.ready(1);
+      mock.timers.tick(dealDurationMs());
+      assert.equal(t.view(1).timer, null, "alone: no clock");
+      t.leave(1);
+      assert.ok(t.view(1).timer, "walked out: the clock runs");
+      t.sit(human(1));
+      mock.timers.tick(PG_TIMING.settingMs);
+      assert.equal(t.view(1).phase, "done", "the clock still ran out");
+      assert.equal(settled.length, 1);
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
+      assert.ok(t.view(1).seats[3], "came back, so they keep their seat");
+
+      sitAndBet(t, 1);
+      t.ready(1);
+      mock.timers.tick(dealDurationMs());
+      t.leave(1);
+      mock.timers.tick(PG_TIMING.settingMs);
+      assert.equal(settled.length, 2, "played out without them");
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
+      assert.equal(t.view(1).seats[3], null, "then they're gone");
     } finally {
       mock.timers.reset();
     }
@@ -717,8 +757,13 @@ describe("Pai Gow ace high", () => {
         if (kind === "both") assert.equal(aceHighKind(v.dealer, v.hands[3] as PgCard[]), "both");
         else assert.equal(v.dealer.includes("joker"), kind === "dealerJoker");
         t.leave(1);
+        mock.timers.tick(dealDurationMs());
+        mock.timers.tick(PG_TIMING.settingMs);
+        mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
         assert.deepEqual(t.rigsFor(2), { aceHigh: null, fortune: null });
         t.leave(2);
+        mock.timers.reset();
+        mock.timers.enable({ apis: ["setTimeout", "Date"] });
       }
       assert.equal(newTable().setRigs(1, { aceHigh: "toString" }), "Unknown ace high rig");
     } finally {
@@ -861,20 +906,85 @@ describe("Fortune Bonus", () => {
     }
   });
 
-  test("still plays when the hand's surrendered", () => {
+  /** Player 1 alone, 100 on the main bet and 10 on the Fortune Bonus, dealt `cards` against a dull dealer. */
+  const dealtWithFortune = (...cards: string[]) => {
+    const t = newTable();
+    sitAndBet(t, 1);
+    t.addBet(1, 10, "fortuneBonus");
+    t.ready(1);
+    mock.timers.tick(dealDurationMs());
+    giveDealer(t, ...DULL);
+    (t as unknown as { hands: PgCard[][] }).hands[3] = C(...cards);
+    return t;
+  };
+
+  test("envy needs a Fortune Bonus of at least the minimum", () => {
+    assert.equal(PG_RULES.envyMinBet, 5);
+    const t = newTable();
+    const seats = (t as unknown as { seats: ({ bets: { fortuneBonus: number } } | null)[] }).seats;
+    const envy = (bet: number) => {
+      seats[3] = { userId: 1, username: "P1", bets: { main: 10, aceHigh: 0, fortuneBonus: bet } } as never;
+      seats[2] = { userId: 2, username: "P2", bets: { main: 10, aceHigh: 0, fortuneBonus: 0 } } as never;
+      const tt = t as unknown as { inRound: boolean[]; hands: PgCard[][]; settleEnvy(k: number): unknown[] };
+      tt.inRound = [false, false, true, true, false, false];
+      tt.hands[2] = C("9s", "9h", "9d", "9c", "Ks", "8d", "3c");
+      return tt.settleEnvy(3).length;
+    };
+    assert.equal(envy(4), 0);
+    assert.equal(envy(5), 1);
+  });
+
+  test("surrendering gives up the Fortune Bonus win too", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const t = dealtWithFortune("2s", "5s", "9s", "Js", "Ks", "8d", "3c");
+      assert.match(t.setHand(1, [0], [])!, /Put 5 cards/, "ending early is a surrender, not an auto-set");
+      assert.equal(t.surrender(1), null);
+      const r = t.view(1).results[3]!;
+      assert.equal(r.outcome, "surrender");
+      assert.deepEqual(r.fortune, { bet: 10, kind: null, net: -10 });
+      assert.equal(r.net, -50 - 10);
+      t.leave(1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("with no bonus hand surrendering loses half the main bet and the Fortune Bonus", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const t = dealtWithFortune("2s", "5h", "9s", "Jd", "Ks", "8d", "3c");
+      assert.match(t.setHand(1, [0], [])!, /Put 5 cards/);
+      assert.equal(t.surrender(1), null);
+      const r = t.view(1).results[3]!;
+      assert.equal(r.outcome, "surrender");
+      assert.equal(r.net, -50 - 10);
+      t.leave(1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("pays on the dealer's ace high, even if the player never sets their hand", () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
     try {
       const t = newTable();
       sitAndBet(t, 1);
+      sitAndBet(t, 2);
       t.addBet(1, 10, "fortuneBonus");
-      t.ready(1);
+      mock.timers.tick(PG_TIMING.readyMs);
       mock.timers.tick(dealDurationMs());
-      giveDealer(t, ...DULL);
-      (t as unknown as { hands: PgCard[][] }).hands[3] = C("2s", "5s", "9s", "Js", "Ks", "8d", "3c");
-      assert.equal(t.surrender(1), null);
+      giveDealer(t, ...ACE_HIGH);
+      (t as unknown as { hands: PgCard[][] }).hands[3] = C("9s", "9h", "9d", "9c", "Ks", "8d", "3c");
+      assert.equal(setHouseWay(t, 2), null);
+      mock.timers.tick(PG_TIMING.settingMs);
       const r = t.view(1).results[3]!;
-      assert.equal(r.net, -50 + 10 * FORTUNE_PAYS.flush.pays);
+      assert.equal(r.outcome, "push");
+      assert.equal(r.mainNet, 0);
+      assert.deepEqual(r.fortune, { bet: 10, kind: "fourOfAKind", net: 10 * FORTUNE_PAYS.fourOfAKind.pays });
+      assert.equal(r.net, 10 * FORTUNE_PAYS.fourOfAKind.pays);
       t.leave(1);
+      t.leave(2);
     } finally {
       mock.timers.reset();
     }

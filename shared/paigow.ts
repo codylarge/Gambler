@@ -18,6 +18,8 @@ export const PG_RULES = {
   maxBet: 5000,
   /** The most on a side bet. */
   sideBetMax: 1000,
+  /** The least on the Fortune Bonus that also gets envy (and the envy token). */
+  envyMinBet: 5,
   /** Surrendering gives up this share of the main bet (the rest comes back). */
   surrenderLoss: 0.5,
 };
@@ -88,7 +90,7 @@ export const PG_TIMING = {
   /** Bots take this long (give or take) to set theirs. */
   botSetMs: 2_000,
   /** Once everyone's set, how long the results stay up before the table opens for the next round. */
-  doneMs: 6_500,
+  doneMs: 4_875,
 };
 
 /** A Pai Gow card: one of the 52, or the joker. */

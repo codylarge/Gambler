@@ -91,6 +91,11 @@ export class PaiGowTable {
   private timerTotal = 0;
   private botTimers: NodeJS.Timeout[] = [];
   private graceTimers = new Map<number, NodeJS.Timeout>();
+  /**
+   * People who left mid-round: their seat (and hand) stays till the round's over, in
+   * case they come back. If they don't, their hand's set the house way when time's up.
+   */
+  private leftMidRound = new Set<number>();
   /** The bets each player has placed for the coming round, in order, for taking them back. */
   private placed = new Map<number, { spot: PgBetSpot; amount: number }[]>();
   /** Admin testing: the ace high every deal comes out as, and the admin who asked for it. */
@@ -274,8 +279,8 @@ export class PaiGowTable {
 
   private startSetting() {
     this.phase = "setting";
-    // Someone alone takes as long as they like to set their hand.
-    if (!this.alone()) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
+    // Someone alone takes as long as they like to set their hand (unless they've walked out).
+    if (!this.alone() || this.leftMidRound.size) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
     // The dealer lays out their hand, face up, once the players have had a look at theirs.
     this.botTimers.push(
       setTimeout(() => {
@@ -351,7 +356,7 @@ export class PaiGowTable {
    * set the house way.
    *
    * Side bets are settled on their own and added on, whatever the main bet did: an
-   * ace-high push (or surrendering) doesn't change them.
+   * ace-high push doesn't change them (but surrendering gives up a Fortune Bonus win).
    */
   private settle(k: number): PgResult {
     const main = this.settleMain(k);
@@ -384,11 +389,11 @@ export class PaiGowTable {
     return { bet, kind, net: kind ? bet * ACE_HIGH_PAYS[kind] : -bet };
   }
 
-  /** The Fortune Bonus side bet: the best hand in the seven cards, however they're set. */
+  /** The Fortune Bonus side bet: the best hand in the seven cards, however they're set. Surrendering the hand loses it. */
   private settleFortune(k: number): PgResult["fortune"] {
     const bet = this.seats[k]!.bets.fortuneBonus;
     if (!bet) return null;
-    const kind = fortuneKind(this.hands[k]);
+    const kind = this.surrendered[k] ? null : fortuneKind(this.hands[k]);
     return { bet, kind, net: kind ? bet * FORTUNE_PAYS[kind].pays : -bet };
   }
 
@@ -397,7 +402,7 @@ export class PaiGowTable {
    * a big hand, whether or not they bet on it themselves. Not your own, nor the dealer's.
    */
   private settleEnvy(k: number): PgResult["envy"] {
-    if (!this.seats[k]!.bets.fortuneBonus) return [];
+    if (this.seats[k]!.bets.fortuneBonus < PG_RULES.envyMinBet) return [];
     return this.seats.flatMap((s, other) => {
       if (!s || other === k || !this.inRound[other]) return [];
       const kind = fortuneKind(this.hands[other]);
@@ -422,8 +427,19 @@ export class PaiGowTable {
     this.surrendered = this.seats.map(() => false);
     this.results = this.seats.map(() => null);
     this.clearTimer();
-    this.maybeStart();
+    // Whoever walked out mid-round (and didn't come back) goes now.
+    const gone = [...this.leftMidRound];
+    this.leftMidRound.clear();
+    for (const userId of gone) {
+      const k = this.seatIndex(userId);
+      if (k >= 0) this.removeSeat(k);
+    }
+    if (gone.length && this.humans().length === 0) {
+      this.seats = this.seats.map(() => null);
+      this.stop();
+    } else this.maybeStart();
     this.broadcast();
+    if (gone.length) this.hooks.onSeatsChanged();
   }
 
   /** Nobody (but bots) left: stop and clear the table. */
@@ -438,6 +454,7 @@ export class PaiGowTable {
     this.dealerSet = null;
     this.surrendered = this.seats.map(() => false);
     this.results = this.seats.map(() => null);
+    this.leftMidRound.clear();
   }
 
   // ---------- Player input ----------
@@ -560,7 +577,7 @@ export class PaiGowTable {
     return null;
   }
 
-  /** A player gives up their hand this round, taking the loss. It ends their turn. */
+  /** A player gives up their hand this round, taking the loss (a Fortune Bonus win too). It ends their turn. */
   surrender(userId: number): string | null {
     const k = this.seatIndex(userId);
     if (k < 0) return "You're not seated";
@@ -579,8 +596,9 @@ export class PaiGowTable {
   sit(user: PlayerSummary): string | null {
     const k = this.seatIndex(user.id);
     if (k >= 0) {
-      // Back again (another tab, or after a reconnect).
+      // Back again (another tab, after a reconnect, or after walking out mid-round).
       this.seats[k]!.connected = true;
+      this.leftMidRound.delete(user.id);
     } else {
       // As near the middle as there's room, like the bots.
       const free = SEAT_ORDER.find((i) => !this.seats[i]) ?? -1;
@@ -606,30 +624,43 @@ export class PaiGowTable {
     this.clearGrace(userId);
     const k = this.seatIndex(userId);
     if (k < 0) return;
-    // Walking out mid-round doesn't save the bet: it's settled now, their hand set the house way.
+    // Walking out mid-round doesn't take the hand with them: it stays and plays out, in
+    // case they come back. If they don't, it's set the house way when time's up (the
+    // clock runs even if they were alone), settled like anyone's, and then they go.
     const mid = this.inRound[k] && (this.phase === "dealing" || this.phase === "setting");
-    if (mid && !this.seats[k]!.bot) this.hooks.onSettle([{ userId, net: this.settle(k).net }]);
-    this.seats[k] = null;
-    this.placed.delete(userId);
-    if (this.aceHighRig?.userId === userId) this.aceHighRig = null; // a rig goes with whoever set it
-    if (this.fortuneRig?.userId === userId) this.fortuneRig = null;
-    this.results[k] = null;
-    // Their hand goes with them.
-    this.inRound[k] = false;
-    this.sets[k] = null;
-    this.surrendered[k] = false;
+    if (mid && !this.seats[k]!.bot) {
+      this.leftMidRound.add(userId);
+      this.seats[k]!.connected = false;
+      if (this.phase === "setting" && !this.timer) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
+      this.broadcast();
+      return;
+    }
+    this.removeSeat(k);
     // Bots only play alongside people: once the last person leaves, they go too.
     if (this.humans().length === 0) {
       this.seats = this.seats.map(() => null);
       this.stop();
     } else {
       this.checkAllSet();
-      // Down to one person mid-round: no more clock on setting their hand.
-      if (this.phase === "setting" && this.alone()) this.clearTimer();
+      // Down to one person mid-round: no more clock on setting their hand (unless it's someone who walked out).
+      if (this.phase === "setting" && this.alone() && !this.leftMidRound.size) this.clearTimer();
       this.maybeStart(); // everyone left may be ready now (or they're alone: no clock)
     }
     this.broadcast();
     this.hooks.onSeatsChanged();
+  }
+
+  /** Takes someone's seat away, with their hand. */
+  private removeSeat(k: number) {
+    const userId = this.seats[k]!.userId;
+    this.seats[k] = null;
+    this.placed.delete(userId);
+    if (this.aceHighRig?.userId === userId) this.aceHighRig = null; // a rig goes with whoever set it
+    if (this.fortuneRig?.userId === userId) this.fortuneRig = null;
+    this.results[k] = null;
+    this.inRound[k] = false;
+    this.sets[k] = null;
+    this.surrendered[k] = false;
   }
 
   /** All of a player's connections dropped: hold their seat for a little while. */
