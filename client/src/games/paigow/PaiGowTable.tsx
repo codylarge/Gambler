@@ -5,6 +5,7 @@ import { aceHighPaiGow } from "../../../../shared/paigowHands";
 import { chipFor } from "../blackjack/BlackjackTable";
 import AceHighBanner from "../../components/AceHighBanner";
 import JackpotBanner from "../../components/JackpotBanner";
+import OddsCarousel, { CAROUSEL_ARROWS_W } from "../../components/OddsCarousel";
 import type { PaiGowSnapshot } from "../../realtime";
 import { themeVars } from "../../tableTheme";
 import { BOX_SIZE, useHandSettingContext, type Box } from "./handSetting";
@@ -446,12 +447,13 @@ function NamePlate({
       className={`bj-plain flex min-h-7 max-w-50 flex-wrap items-center justify-center gap-x-1.5 rounded-[14px] border px-3 text-sm shadow-lg ${
         isMe ? "border-primary bg-primary/20 font-semibold text-stone-100" : "border-white/15 bg-black/50 text-stone-200"
       } ${seat.connected ? "" : "opacity-50"}`}
-      title={seat.connected ? undefined : "Reconnecting…"}
+      title={seat.leaving ? "Left the table: their hand's played for them" : seat.connected ? undefined : "Reconnecting…"}
     >
       <span className="flex min-w-0 max-w-full gap-1.5">
         {/* Long names (20 characters at most) go a little smaller, to show in full. */}
         <span className={`truncate ${seat.username.length > 14 ? "text-xs leading-5" : ""}`}>{seat.username}</span>
         {seat.bot && <span className="font-normal text-stone-500">bot</span>}
+        {seat.leaving && <span className="font-normal text-stone-500">left</span>}
       </span>
       {done && !result && <span className="font-normal text-emerald-300">✓</span>}
       {surrendered && !result && <span className="font-normal text-red-300">surrendered</span>}
@@ -937,13 +939,22 @@ export default function PaiGowTable({
             <DealerArea cards={dealerCards} set={view?.dealerSet ?? null} labelClass="text-lg" />
           </div>
         </div>
-        {/* No room beside the dealer here, so the odds go where their cards will be, between rounds. */}
+        {/*
+          No room beside the dealer here, so the odds go where their cards will be, between
+          rounds: one at a time, with arrows to switch.
+        */}
         {betweenRounds && felt.h > 0 && (
-          <div className="absolute inset-x-0 flex justify-center gap-[3%]" style={{ top: (DEALER_TOP / 100) * felt.h + 36 * dealerScale }}>
-            {ODDS_ART.map((src) => (
-              <OddsArt key={src} src={src} width={Math.min(0.46 * felt.w, (dealerRoom - 36 * dealerScale) / ODDS_RATIO)} />
+          <OddsCarousel
+            className="absolute inset-x-0"
+            style={{ top: (DEALER_TOP / 100) * felt.h + 36 * dealerScale }}
+            items={ODDS_ART.map((src) => (
+              <OddsArt
+                key={src}
+                src={src}
+                width={Math.min(0.8 * felt.w - CAROUSEL_ARROWS_W, (dealerRoom - 36 * dealerScale) / ODDS_RATIO)}
+              />
             ))}
-          </div>
+          />
         )}
         {/* The status pill always sits at the same height; the print goes above it. */}
         <div

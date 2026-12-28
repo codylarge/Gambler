@@ -7,6 +7,7 @@ import { ENABLE_TEST_BOTS, GAMES, type FloorCounts, type GameId, type PlayerSumm
 import { COOKIE_NAME, getUserById, verifySession } from "./auth.js";
 import { db } from "./db/index.js";
 import { users } from "./db/schema.js";
+import { BaccaratTable } from "./tables/baccaratTable.js";
 import { BlackjackTable } from "./tables/blackjackTable.js";
 import { PaiGowTable } from "./tables/paiGowTable.js";
 
@@ -41,7 +42,7 @@ export function setupRealtime(httpServer: HttpServer) {
   // ---------- Tables ----------
   // One public table per game that has a multiplayer version so far.
 
-  const tables = new Map<GameId, BlackjackTable | PaiGowTable>();
+  const tables = new Map<GameId, BlackjackTable | PaiGowTable | BaccaratTable>();
 
   /** Add each player's round result to their net total and tell their open tabs. */
   function applyResults(results: { userId: number; net: number }[]) {
@@ -69,6 +70,13 @@ export function setupRealtime(httpServer: HttpServer) {
   tables.set(
     "pai-gow",
     new PaiGowTable(io, "pai-gow", {
+      onSettle: applyResults,
+      onSeatsChanged: () => io.emit("floor:counts", floorCounts()),
+    }),
+  );
+  tables.set(
+    "baccarat",
+    new BaccaratTable(io, "baccarat", {
       onSettle: applyResults,
       onSeatsChanged: () => io.emit("floor:counts", floorCounts()),
     }),
@@ -259,6 +267,33 @@ export function setupRealtime(httpServer: HttpServer) {
       const t = seatedTable();
       if (!(t instanceof PaiGowTable)) return ack?.({ error: "You're not seated at Pai Gow" });
       const err = t.surrender(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+
+    // Baccarat: betting (there's no deal yet).
+    socket.on("bac:bet", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const p = payload as { amount?: unknown; spot?: unknown } | null;
+      const err = t.addBet(player.id, p?.amount, p?.spot);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("bac:undo", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const err = t.undoBet(player.id, (payload as { spot?: unknown } | null)?.spot);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("bac:clear", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const err = t.clearBet(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("bac:side", (payload: unknown, ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const err = t.setSideBet(player.id, (payload as { kind?: unknown } | null)?.kind);
       ack?.(err ? { error: err } : {});
     });
 

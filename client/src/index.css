@@ -64,6 +64,14 @@ body {
     radial-gradient(ellipse 80% 70% at 50% 40%, #353538 0%, #29292b 35%, #1d1d1f 65%, #121213 90%, #0b0b0c 100%);
 }
 
+/* Classic green felt for the Baccarat table, lit the same way as the charcoal. */
+.felt-green {
+  background-color: #062414;
+  background-image:
+    radial-gradient(ellipse 45% 35% at 50% 35%, rgb(120 220 150 / 0.12), transparent 70%),
+    radial-gradient(ellipse 80% 70% at 50% 40%, #1d7444 0%, #17623a 35%, #0f4b2b 65%, #08321c 90%, #052413 100%);
+}
+
 /* Free Bet actions (free double / free split): a pulsing gold glow. */
 .free-glow {
   background-color: #fcd34d;

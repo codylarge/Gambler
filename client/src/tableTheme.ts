@@ -51,6 +51,14 @@ export const TABLE_THEMES: Partial<Record<GameId, TableTheme>> = {
     onPrimary: WHITE,
     printOpacity: 0.8,
   },
+  // The classic: green felt (felt-green), red lettering, gold-yellow lines and accents.
+  baccarat: {
+    primary: "#e9c440",
+    secondary: "#e2343c",
+    tertiary: "#e9c440",
+    onPrimary: "#3a2a00",
+    printOpacity: 0.85,
+  },
 };
 
 export const tableTheme = (gameId: string): TableTheme => TABLE_THEMES[gameId as GameId] ?? DEFAULT_THEME;

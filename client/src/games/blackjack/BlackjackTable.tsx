@@ -17,6 +17,7 @@ import {
   potOfGoldPays,
 } from "../../../../shared/blackjack";
 import JackpotBanner from "../../components/JackpotBanner";
+import OddsCarousel, { CAROUSEL_ARROWS_W } from "../../components/OddsCarousel";
 import { themeVars } from "../../tableTheme";
 import PlayingCard from "../../components/PlayingCard";
 import { formatNet, netColor } from "../../format";
@@ -1137,18 +1138,19 @@ function NarrowLayout({
             <FreeBetRules className="shrink-0" ruleSize={compact ? "text-[min(2.1vw,9px)] tracking-[0.05em]" : "text-[clamp(10px,2.6vw,17px)] tracking-[0.15em]"} />
           </>
         )}
-        {/* Tops lined up, as on desktop. */}
+        {/* One at a time, with arrows to switch: two side by side are too small to read. */}
         {oddsShown && variant.odds && (
-          <div className="flex w-full items-start justify-center gap-[4%]">
-            <OddsArt
-              bet={variant.odds[0]}
-              className="max-h-[calc(100cqh-6rem)] min-h-0 w-[46%] max-w-52 object-contain object-top"
-            />
-            <OddsArt
-              bet={variant.odds[1]}
-              className={`max-h-[calc(100cqh-6rem)] min-h-0 ${variant.freeBet ? "w-[43%] max-w-48" : "w-[46%] max-w-52"} object-contain object-top`}
-            />
-          </div>
+          <OddsCarousel
+            className="w-full"
+            items={variant.odds.map((bet) => (
+              <OddsArt
+                key={bet}
+                bet={bet}
+                className="max-h-[calc(100cqh-6rem)] min-h-0 object-contain"
+                style={{ width: Math.min(260, felt.w * 0.8 - CAROUSEL_ARROWS_W) }}
+              />
+            ))}
+          />
         )}
         {variant.freeBet && (
           <FreeBetRules className="mt-2 shrink-0" style={{ zoom: Math.min(1.2, felt.w / 440) }} />

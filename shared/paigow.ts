@@ -150,6 +150,8 @@ export interface PaiGowSeat {
   username: string;
   /** False while their connection has dropped (their seat is held for a while). */
   connected: boolean;
+  /** Left mid-round: their hand's still played out (set for them once their clock runs out), then the seat frees. */
+  leaving?: boolean;
   /** A server-controlled test player. */
   bot?: boolean;
   /** Readied up for the next deal (bots always are). */

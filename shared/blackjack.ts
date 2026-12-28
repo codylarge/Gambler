@@ -638,15 +638,21 @@ export class BlackjackGame {
     return free;
   }
 
-  /** Leave the table. Mid-round, remaining hands stand and the seat frees after settling. */
+  /**
+   * Leave the table. Mid-round the seat frees after settling, and the hands are still
+   * played out: when their turn comes the clock runs as usual, then they stand (see
+   * standAll). A bot's hands stand straight away.
+   */
   leave(userId: number) {
     const i = this.seatIndexOf(userId);
     if (i < 0) return;
     const s = this.seats[i]!;
     if (s.hands.length > 0 && this.phase !== "waiting" && this.phase !== "betting") {
       s.leaving = true;
-      for (const h of s.hands) h.done = true;
-      if (this.phase === "playing" && this.turn?.seat === i) this.advance();
+      if (s.bot) {
+        for (const h of s.hands) h.done = true;
+        if (this.phase === "playing" && this.turn?.seat === i) this.advance();
+      }
     } else {
       this.seats[i] = null;
     }
@@ -897,7 +903,7 @@ export class BlackjackGame {
       if (!s) continue;
       for (; hi < s.hands.length; hi++) {
         const h = s.hands[hi];
-        if (s.leaving || handValue(h.cards).total >= 21) h.done = true;
+        if ((s.leaving && s.bot) || handValue(h.cards).total >= 21) h.done = true;
         if (!h.done) {
           this.turn = { seat: si, hand: hi };
           return;
@@ -986,6 +992,13 @@ export class BlackjackGame {
     if (this.phase !== "playing" || !this.turn) return;
     const h = this.seats[this.turn.seat]?.hands[this.turn.hand];
     if (h) h.done = true;
+    this.advance();
+  }
+
+  /** Turn timer ran out on someone who's left: stand all their hands, not just this one. */
+  standAll() {
+    if (this.phase !== "playing" || !this.turn) return;
+    for (const h of this.seats[this.turn.seat]?.hands ?? []) h.done = true;
     this.advance();
   }
 

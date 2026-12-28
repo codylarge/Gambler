@@ -47,7 +47,7 @@ export default function PaiGowPlay({ gameId, name }: { gameId: string; name: str
 
   const seats = snap?.view.seats ?? [];
   const mySeat = seats.find((s) => s?.userId === myId);
-  const seated = seats.filter(Boolean).length;
+  const seated = seats.filter((s) => s && !s.leaving).length;
   const botCount = seats.filter((s) => s?.bot).length;
 
   return (

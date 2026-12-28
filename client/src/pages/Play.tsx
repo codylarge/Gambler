@@ -24,6 +24,7 @@ import { blackjackSummary } from "../games/blackjack/roundSummary";
 import RoundSummary from "../components/RoundSummary";
 import { emitAck, useTableWatch, useTakeSeat } from "../realtime";
 import PaiGowPlay from "../games/paigow/PaiGowPlay";
+import BaccaratPlay from "../games/baccarat/BaccaratPlay";
 import { socket, useSession } from "../socket";
 import { useTableTheme } from "../tableTheme";
 
@@ -33,6 +34,7 @@ export default function Play() {
   const game = getGame(gameId);
   if (!game || !game.live) return <Navigate to="/" replace />;
   if (game.id === "pai-gow") return <PaiGowPlay gameId={game.id} name={game.name} />;
+  if (game.id === "baccarat") return <BaccaratPlay gameId={game.id} name={game.name} />;
   return <PlayView gameId={game.id} name={game.name} />;
 }
 

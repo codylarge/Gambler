@@ -32,6 +32,7 @@ import {
 import { JACKPOT_EXTRA_MS } from "../../shared/wins.js";
 import { fortuneHand } from "../src/tables/fortuneHand.js";
 import { PaiGowTable } from "../src/tables/paiGowTable.js";
+import { BJ_TIMING } from "../src/tables/blackjackTable.js";
 
 /** Just enough of socket.io for the table: nobody watching. */
 const fakeIo = { sockets: { adapter: { rooms: new Map() }, sockets: new Map() } } as unknown as Server;
@@ -254,7 +255,7 @@ describe("Pai Gow round", () => {
     }
   });
 
-  test("anyone who runs out of time has their hand set the house way", () => {
+  test("anyone who runs out of time has their hand set for them", () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
     try {
       const t = newTable();
@@ -562,9 +563,113 @@ describe("Pai Gow betting", () => {
       giveDealer(t, ...DULL);
       assert.equal(t.surrender(1), null);
       t.leave(2);
-      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled on leaving");
+      assert.equal(t.view(1).phase, "setting", "player 2's hand is still played");
+      assert.equal(settled.length, 0);
+      mock.timers.tick(BJ_TIMING.leftAloneMs);
       assert.equal(t.view(1).phase, "done");
+      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled with everyone");
       assert.deepEqual(settled.find((x) => x.userId === 1), { userId: 1, net: -50 });
+      t.leave(1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("someone who leaves alone has their hand played the hint's way after a short wait", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const settled: { userId: number; net: number }[] = [];
+      const t = newTable(settled);
+      sitAndBet(t, 1);
+      t.ready(1);
+      mock.timers.tick(dealDurationMs());
+      giveDealer(t, ...DULL);
+      const cards = t.view(1).hands[3] as PgCard[];
+      t.leave(1);
+      let v = t.view();
+      assert.equal(v.phase, "setting");
+      assert.ok(v.seats[3]?.leaving, "still seated, marked as left");
+      assert.equal(t.players().length, 0, "not counted as at the table");
+      mock.timers.tick(BJ_TIMING.leftAloneMs - 1);
+      assert.equal(t.view().sets[3], null, "not yet");
+      mock.timers.tick(1);
+      v = t.view(1);
+      assert.equal(v.phase, "done");
+      const best = bestPlay(cards, { high: v.dealerSet!.high, low: v.dealerSet!.low });
+      assert.deepEqual(v.sets[3]!.high, best.split.high.map((i) => cards[i]), "set as the hint would");
+      assert.equal(settled.filter((x) => x.userId === 1).length, 1);
+      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
+      v = t.view();
+      assert.equal(v.phase, "waiting");
+      assert.equal(v.seats[3], null, "the seat frees after the round");
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("with others still playing, someone who leaves waits for the setting clock", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const t = newTable();
+      sitAndBet(t, 1);
+      sitAndBet(t, 2);
+      sitAndBet(t, 3);
+      t.ready(1);
+      t.ready(2);
+      t.ready(3);
+      mock.timers.tick(dealDurationMs());
+      const k = t.view(2).seats.findIndex((s) => s?.userId === 2);
+      t.leave(2);
+      assert.ok(t.view(1).timer, "the clock keeps running for those still here");
+      mock.timers.tick(BJ_TIMING.leftAloneMs);
+      assert.equal(t.view(1).sets[k], null, "no short wait while others have a clock");
+      mock.timers.tick(PG_TIMING.settingMs - BJ_TIMING.leftAloneMs);
+      const v = t.view(1);
+      assert.equal(v.phase, "done");
+      assert.ok(v.sets[k], "set once the clock ran out");
+      for (const id of [1, 3]) t.leave(id);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("a big hand still pays Envy after its player has left", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const t = newTable();
+      sitAndBet(t, 1);
+      assert.equal(t.addBet(1, 10, "fortuneBonus"), null);
+      sitAndBet(t, 2);
+      t.ready(1);
+      t.ready(2);
+      mock.timers.tick(dealDurationMs());
+      giveDealer(t, ...DULL);
+      const k = t.view(2).seats.findIndex((s) => s?.userId === 2);
+      (t as unknown as { hands: PgCard[][] }).hands[k] = C("Ah", "Ad", "Ac", "As", "Kh", "Qd", "2c"); // four of a kind
+      t.leave(2);
+      assert.equal(setHouseWay(t, 1), null);
+      mock.timers.tick(BJ_TIMING.leftAloneMs);
+      const r = t.view(1).results[3]!;
+      assert.deepEqual(r.envy, [{ username: "P2", kind: "fourOfAKind", won: FORTUNE_PAYS.fourOfAKind.envy }]);
+      t.leave(1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("coming back before your hand's played gives it back to you", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const t = newTable();
+      sitAndBet(t, 1);
+      t.ready(1);
+      mock.timers.tick(dealDurationMs());
+      t.leave(1);
+      t.sit(human(1));
+      assert.equal(t.view(1).seats[3]?.leaving, false);
+      mock.timers.tick(BJ_TIMING.leftAloneMs * 2);
+      assert.equal(t.view(1).sets[3], null, "nothing's set for you");
+      assert.equal(setHouseWay(t, 1), null);
       t.leave(1);
     } finally {
       mock.timers.reset();

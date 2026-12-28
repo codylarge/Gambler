@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
+import type { BaccaratView } from "../../shared/baccarat";
 import type { BlackjackView } from "../../shared/blackjack";
 import type { FloorCounts, PlayerSummary } from "../../shared/games";
 import type { PaiGowView } from "../../shared/paigow";
@@ -65,6 +66,33 @@ export function usePaiGowWatch(gameId: string) {
     return () => {
       socket.emit("table:unwatch", gameId);
       socket.off("pg:state", onState);
+      socket.off("connect", watch);
+    };
+  }, [gameId]);
+
+  return snap;
+}
+
+/** A Baccarat table state plus when it arrived. */
+export interface BaccaratSnapshot {
+  view: BaccaratView;
+  receivedAt: number;
+}
+
+/** Watch the Baccarat table live (its state comes on its own event). */
+export function useBaccaratWatch(gameId: string) {
+  const [snap, setSnap] = useState<BaccaratSnapshot | null>(null);
+
+  useEffect(() => {
+    const watch = () => socket.emit("table:watch", gameId);
+    const onState = (view: BaccaratView) => setSnap({ view, receivedAt: performance.now() });
+    socket.on("bac:state", onState);
+    socket.on("connect", watch);
+    if (socket.connected) watch();
+
+    return () => {
+      socket.emit("table:unwatch", gameId);
+      socket.off("bac:state", onState);
       socket.off("connect", watch);
     };
   }, [gameId]);

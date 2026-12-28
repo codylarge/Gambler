@@ -25,7 +25,16 @@ import {
   type PgCard,
   type PgResult,
 } from "../../../shared/paigow.js";
-import { aceHighKind, aceHighSeven, fortuneKind, fouled, houseWay, mainOutcome, type PgHands } from "../../../shared/paigowHands.js";
+import {
+  aceHighKind,
+  aceHighSeven,
+  bestPlay,
+  fortuneKind,
+  fouled,
+  houseWay,
+  mainOutcome,
+  type PgHands,
+} from "../../../shared/paigowHands.js";
 import { fortuneHand } from "./fortuneHand.js";
 import { bigWinExtraMs } from "../../../shared/wins.js";
 import { BJ_TIMING } from "./blackjackTable.js";
@@ -90,6 +99,8 @@ export class PaiGowTable {
   private timerEnds = 0;
   private timerTotal = 0;
   private botTimers: NodeJS.Timeout[] = [];
+  /** With nobody else's clock running, how long before the hands of those who've left are set for them. */
+  private leaverTimer: NodeJS.Timeout | null = null;
   private graceTimers = new Map<number, NodeJS.Timeout>();
   /** The bets each player has placed for the coming round, in order, for taking them back. */
   private placed = new Map<number, { spot: PgBetSpot; amount: number }[]>();
@@ -148,8 +159,9 @@ export class PaiGowTable {
     };
   }
 
+  /** Who's at the table (not counting anyone who's left mid-round). */
   players(): PlayerSummary[] {
-    return this.seats.flatMap((s) => (s ? [{ id: s.userId, username: s.username }] : []));
+    return this.seats.flatMap((s) => (s && !s.leaving ? [{ id: s.userId, username: s.username }] : []));
   }
 
   /** Each watcher gets their own view (their cards only). */
@@ -165,8 +177,9 @@ export class PaiGowTable {
     return this.seats.findIndex((s) => s?.userId === userId);
   }
 
+  /** People still at the table (not bots, nor anyone who's left mid-round). */
   private humans() {
-    return this.seats.filter((s) => s && !s.bot);
+    return this.seats.filter((s) => s && !s.bot && !s.leaving);
   }
 
   /** One person at the table (bots don't count): they get as long as they like. */
@@ -274,8 +287,9 @@ export class PaiGowTable {
 
   private startSetting() {
     this.phase = "setting";
-    // Someone alone takes as long as they like to set their hand.
-    if (!this.alone()) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
+    // Someone alone takes as long as they like to set their hand (anyone who's left
+    // during the deal is seen to by watchLeavers).
+    if (this.humans().length >= 2) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
     // The dealer lays out their hand, face up, once the players have had a look at theirs.
     this.botTimers.push(
       setTimeout(() => {
@@ -297,16 +311,57 @@ export class PaiGowTable {
         }, delay),
       );
     });
+    this.watchLeavers();
     this.checkAllSet();
     this.broadcast();
   }
 
-  /** Time's up: anyone still setting has their hand set the house way. */
+  /** Seat k's hand isn't set yet (nor surrendered). */
+  private unset(k: number) {
+    return !!this.seats[k] && this.inRound[k] && !this.sets[k] && !this.surrendered[k];
+  }
+
+  /**
+   * Set seat k's hand for them, the best way to play it against the dealer's (as the
+   * hint button does). With the dealer on ace high it makes no difference: the house way.
+   */
+  private autoSet(k: number): SetIndices {
+    this.layOutDealer();
+    const cards = this.hands[k];
+    return this.dealerAceHigh() ? houseWay(cards) : bestPlay(cards, this.dealerHands()).split;
+  }
+
+  /** Time's up: anyone still setting has their hand set for them. */
   private setTimeUp() {
-    this.seats.forEach((s, k) => {
-      if (s && this.inRound[k] && !this.sets[k] && !this.surrendered[k]) this.sets[k] = houseWay(this.hands[k]);
+    this.seats.forEach((_, k) => {
+      if (this.unset(k)) this.sets[k] = this.autoSet(k);
     });
     this.finishSetting();
+  }
+
+  /**
+   * Anyone who's left mid-round still has their hand played: it's set for them when
+   * their clock runs out. With two or more people still at the table that's the setting
+   * clock as usual. Otherwise there's no clock (someone alone takes as long as they
+   * like), so those who've left get BJ_TIMING.leftAloneMs.
+   */
+  private watchLeavers() {
+    const waiting = this.phase === "setting" && this.seats.some((s, k) => s?.leaving && this.unset(k));
+    if (!waiting || this.humans().length >= 2) {
+      if (this.leaverTimer) clearTimeout(this.leaverTimer);
+      this.leaverTimer = null;
+      return;
+    }
+    if (this.leaverTimer) return;
+    this.leaverTimer = setTimeout(() => {
+      this.leaverTimer = null;
+      if (this.phase !== "setting") return;
+      this.seats.forEach((s, k) => {
+        if (s?.leaving && this.unset(k)) this.sets[k] = this.autoSet(k);
+      });
+      this.checkAllSet();
+      this.broadcast();
+    }, BJ_TIMING.leftAloneMs);
   }
 
   /** Once everyone still in the round has set their hand, the round's over. */
@@ -323,6 +378,8 @@ export class PaiGowTable {
 
   private finishSetting() {
     this.clearBotTimers();
+    if (this.leaverTimer) clearTimeout(this.leaverTimer);
+    this.leaverTimer = null;
     this.layOutDealer(); // if everyone was quicker than the dealer
     this.phase = "done";
     // Every hand's turned up against the dealer's and the main bets are paid.
@@ -406,6 +463,20 @@ export class PaiGowTable {
   }
 
   private endRound() {
+    // Anyone who left mid-round has had their hand played: their seat frees now.
+    if (this.seats.some((s) => s?.leaving)) {
+      this.seats = this.seats.map((s) => (s?.leaving ? null : s));
+      // That was the last person: the bots go too.
+      if (this.humans().length === 0) {
+        this.seats = this.seats.map(() => null);
+        this.placed.clear();
+        this.stop();
+        this.broadcast();
+        this.hooks.onSeatsChanged();
+        return;
+      }
+      this.hooks.onSeatsChanged();
+    }
     this.phase = "waiting";
     this.start = null;
     this.hands = [];
@@ -430,6 +501,8 @@ export class PaiGowTable {
   private stop() {
     this.clearTimer();
     this.clearBotTimers();
+    if (this.leaverTimer) clearTimeout(this.leaverTimer);
+    this.leaverTimer = null;
     this.phase = "waiting";
     this.start = null;
     this.hands = [];
@@ -579,8 +652,9 @@ export class PaiGowTable {
   sit(user: PlayerSummary): string | null {
     const k = this.seatIndex(user.id);
     if (k >= 0) {
-      // Back again (another tab, or after a reconnect).
+      // Back again (another tab, after a reconnect, or before a hand they walked out on is over).
       this.seats[k]!.connected = true;
+      this.seats[k]!.leaving = false;
     } else {
       // As near the middle as there's room, like the bots.
       const free = SEAT_ORDER.find((i) => !this.seats[i]) ?? -1;
@@ -596,6 +670,7 @@ export class PaiGowTable {
       this.seats[free] = { userId: user.id, username: name, connected: true, ready: false, ...noBets() };
     }
     this.clearGrace(user.id);
+    this.watchLeavers();
     this.maybeStart();
     this.broadcast();
     this.hooks.onSeatsChanged();
@@ -606,26 +681,35 @@ export class PaiGowTable {
     this.clearGrace(userId);
     const k = this.seatIndex(userId);
     if (k < 0) return;
-    // Walking out mid-round doesn't save the bet: it's settled now, their hand set the house way.
-    const mid = this.inRound[k] && (this.phase === "dealing" || this.phase === "setting");
-    if (mid && !this.seats[k]!.bot) this.hooks.onSettle([{ userId, net: this.settle(k).net }]);
-    this.seats[k] = null;
+    const s = this.seats[k]!;
+    if (s.leaving) return;
     this.placed.delete(userId);
     if (this.aceHighRig?.userId === userId) this.aceHighRig = null; // a rig goes with whoever set it
     if (this.fortuneRig?.userId === userId) this.fortuneRig = null;
-    this.results[k] = null;
-    // Their hand goes with them.
-    this.inRound[k] = false;
-    this.sets[k] = null;
-    this.surrendered[k] = false;
-    // Bots only play alongside people: once the last person leaves, they go too.
-    if (this.humans().length === 0) {
+    const mid = this.inRound[k] && (this.phase === "dealing" || this.phase === "setting");
+    if (mid && !s.bot) {
+      // Walking out mid-round doesn't save the bet: the hand's still played out (set for
+      // them once their clock runs out, see watchLeavers) and the seat frees after.
+      s.leaving = true;
+      s.connected = false;
+      s.ready = false;
+    } else {
+      this.seats[k] = null;
+      this.results[k] = null;
+      this.inRound[k] = false;
+      this.sets[k] = null;
+      this.surrendered[k] = false;
+    }
+    // Bots only play alongside people: once the last person leaves, they go too (after
+    // the round, if anyone who's left still has a hand in it).
+    if (this.humans().length === 0 && !this.seats.some((x) => x?.leaving)) {
       this.seats = this.seats.map(() => null);
       this.stop();
     } else {
+      // Down to one person (or none) mid-round: no more clock on setting their hand.
+      if (this.phase === "setting" && this.humans().length < 2) this.clearTimer();
+      this.watchLeavers();
       this.checkAllSet();
-      // Down to one person mid-round: no more clock on setting their hand.
-      if (this.phase === "setting" && this.alone()) this.clearTimer();
       this.maybeStart(); // everyone left may be ready now (or they're alone: no clock)
     }
     this.broadcast();

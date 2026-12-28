@@ -7,7 +7,9 @@ import { useSession } from "../socket";
 import GameIcon from "../components/GameIcon";
 import BlackjackTable, { statusText } from "../games/blackjack/BlackjackTable";
 import PaiGowTable, { statusText as paiGowStatus, useTableClock } from "../games/paigow/PaiGowTable";
-import { useCountdown, usePaiGowWatch, useTableWatch } from "../realtime";
+import { useBaccaratWatch, useCountdown, usePaiGowWatch, useTableWatch } from "../realtime";
+import BaccaratTable from "../games/baccarat/BaccaratTable";
+import { BAC_RULES } from "../../../shared/baccarat";
 import { useTableTheme } from "../tableTheme";
 
 /**
@@ -28,6 +30,8 @@ export default function Room() {
       </Link>
       {game.id === "pai-gow" ? (
         <PaiGowRoom gameId={game.id} name={game.name} />
+      ) : game.id === "baccarat" ? (
+        <BaccaratRoom gameId={game.id} name={game.name} />
       ) : game.live ? (
         <LiveRoom gameId={game.id} name={game.name} />
       ) : (
@@ -143,7 +147,7 @@ function PaiGowRoom({ gameId, name }: { gameId: string; name: string }) {
   const snap = usePaiGowWatch(gameId);
   const { remainingMs } = useTableClock(snap);
   const session = useSession();
-  const players = snap?.view.seats.flatMap((s) => (s ? [s] : [])) ?? [];
+  const players = snap?.view.seats.flatMap((s) => (s && !s.leaving ? [s] : [])) ?? [];
 
   return (
     <>
@@ -158,6 +162,35 @@ function PaiGowRoom({ gameId, name }: { gameId: string; name: string }) {
         </section>
         <aside>
           <StatusCard status={snap ? paiGowStatus(snap.view, remainingMs) : null} taken={players.length} seats={PG_RULES.seats} />
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/** Baccarat's room: the table, and who's at it. */
+function BaccaratRoom({ gameId, name }: { gameId: string; name: string }) {
+  const snap = useBaccaratWatch(gameId);
+  const session = useSession();
+  const players = snap?.view.seats.flatMap((s) => (s ? [s] : [])) ?? [];
+
+  return (
+    <>
+      <RoomHeader gameId={gameId} name={name}>
+        <JoinButton gameId={gameId} players={players} seats={BAC_RULES.seats} />
+      </RoomHeader>
+      <JoinError />
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px]">
+        <section className="aspect-[3/4] max-h-[80vh] w-full sm:aspect-[16/10]">
+          <BaccaratTable snap={snap} myUserId={session?.id} compact />
+        </section>
+        <aside>
+          <StatusCard
+            status={snap ? "Waiting for the game to open" : null}
+            taken={players.length}
+            seats={BAC_RULES.seats}
+          />
         </aside>
       </div>
     </>

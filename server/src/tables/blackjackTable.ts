@@ -37,6 +37,11 @@ export const BJ_TIMING = {
   turnMs: 20_000,
   /** ...times this when they're the only one at the table (nobody's waiting on them). */
   soloTurnFactor: 3,
+  /**
+   * Someone who's left mid-round still has their hand played out once their clock runs
+   * out (at any card table). With nobody else there, it gets this long.
+   */
+  leftAloneMs: 15_000,
   /** Pause between dealer cards. */
   dealerStepMs: 900,
   /** How long results stay on the table before the next round: this for one player... */
@@ -174,6 +179,12 @@ export class BlackjackTable {
     // Bots only play alongside people: once the last human leaves, they go too.
     const players = this.game.players();
     if (players.length && players.every((s) => s.bot)) for (const b of players) this.game.leave(b.userId);
+    // Leaving on your own turn: the clock keeps running, but no longer than a leaver gets.
+    const g = this.game;
+    if (g.phase === "playing" && g.turn && g.seats[g.turn.seat]?.userId === userId && this.timer) {
+      const cap = g.players().length ? BJ_TIMING.turnMs : BJ_TIMING.leftAloneMs;
+      if (this.timerEnds - Date.now() > cap) this.turnKey = null; // update() starts a fresh one
+    }
     this.update();
     this.hooks.onSeatsChanged();
   }
@@ -414,9 +425,20 @@ export class BlackjackTable {
         const key = g.turn ? `${g.turn.seat}:${g.turn.hand}:${g.seats[g.turn.seat]?.hands[g.turn.hand]?.cards.length}` : null;
         if (key !== this.turnKey) {
           this.turnKey = key;
-          const alone = g.players().length === 1;
-          this.setTimer(BJ_TIMING.turnMs * (alone ? BJ_TIMING.soloTurnFactor : 1), () => {
-            g.autoStand();
+          // Someone who's left gets the usual clock (or a short one with nobody else
+          // there), then all their hands stand.
+          const left = !!g.turn && !!g.seats[g.turn.seat]?.leaving;
+          const others = g.players().length;
+          const ms = left
+            ? others
+              ? BJ_TIMING.turnMs
+              : BJ_TIMING.leftAloneMs
+            : BJ_TIMING.turnMs * (others === 1 ? BJ_TIMING.soloTurnFactor : 1);
+          this.setTimer(ms, () => {
+            const t = g.turn;
+            // They may have come back in the meantime.
+            if (t && g.seats[t.seat]?.leaving) g.standAll();
+            else g.autoStand();
             this.update();
           });
         }

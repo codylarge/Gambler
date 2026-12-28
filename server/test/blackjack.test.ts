@@ -2,7 +2,9 @@
 // Run with `npm test` from the project root.
 
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
+import type { Server } from "socket.io";
+import { BJ_TIMING, BlackjackTable } from "../src/tables/blackjackTable.js";
 import {
   availableActions,
   BlackjackGame,
@@ -153,8 +155,11 @@ describe("core rules", () => {
     assert.ok(g.seats[0]!.hands[0].done);
     assert.equal(g.turn?.seat, 1);
     g.leave(2);
-    assert.equal(g.turn?.seat, 2, "leaving on your turn passes it on");
+    assert.equal(g.turn?.seat, 1, "leaving on your turn waits for your clock");
     assert.ok(g.seats[1]!.leaving);
+    g.standAll(); // the clock ran out
+    assert.ok(g.seats[1]!.hands.every((h) => h.done));
+    assert.equal(g.turn?.seat, 2);
     g.act(3, "stand");
     playOut(g);
     g.resetRound();
@@ -528,6 +533,65 @@ describe("insurance", () => {
     g.insure(1, false);
     g.leave(2);
     assert.ok(g.allInsured());
+  });
+});
+
+// ---------- Leaving mid-round (the live table's clock) ----------
+
+describe("leaving mid-round", () => {
+  /** Just enough of socket.io for the table: nobody watching. */
+  const fakeIo = { to: () => ({ emit() {} }) } as unknown as Server;
+  /** Run the clock on, a little at a time (each step can start the next timer). */
+  const run = (ms: number) => {
+    for (let t = 0; t < ms; t += 100) mock.timers.tick(Math.min(100, ms - t));
+  };
+  /** A live table with these players betting 100, the shoe stacked, dealt and on the first player's turn. */
+  function liveTable(players: number[], order: string[], settled: { userId: number; net: number }[] = []) {
+    const t = new BlackjackTable(fakeIo, "free-bet", { onSettle: (r) => settled.push(...r), onSeatsChanged: () => {} });
+    const g = (t as unknown as { game: BlackjackGame }).game;
+    for (const id of players) {
+      t.sit({ id, username: `p${id}` });
+      t.addBet(id, 100);
+    }
+    stack(g, order);
+    for (const id of players) t.ready(id);
+    run(5_000);
+    assert.equal(g.phase, "playing");
+    return { t, g };
+  }
+
+  test("alone: the hand waits a short while, then stands", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const settled: { userId: number; net: number }[] = [];
+      const { t, g } = liveTable([1], ["10h", "9c", "6d", "8s", "2c", "2d"], settled);
+      t.leave(1);
+      run(BJ_TIMING.leftAloneMs - 200);
+      assert.equal(g.phase, "playing", "still their turn");
+      assert.equal(g.seats[0]!.hands[0].done, false);
+      run(400);
+      assert.ok(g.seats[0]!.hands[0].done, "stood once the clock ran out");
+      run(5_000);
+      assert.deepEqual(settled, [{ userId: 1, net: -100 }], "16 against the dealer's 17");
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test("with others at the table, the hand gets the usual clock", () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const { t, g } = liveTable([1, 2], ["10h", "10c", "9c", "6d", "7d", "8s", "2c", "2d"]);
+      t.leave(1);
+      run(BJ_TIMING.leftAloneMs + 1_000);
+      assert.equal(g.turn?.seat, 0, "no short wait while others are playing");
+      run(BJ_TIMING.turnMs - BJ_TIMING.leftAloneMs);
+      assert.equal(g.turn?.seat, 1, "on to the next player once the clock ran out");
+      assert.ok(g.seats[0]!.hands[0].done);
+      t.leave(2);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 

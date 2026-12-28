@@ -3,7 +3,8 @@ import { CHIP_VALUES } from "../games/blackjack/BlackjackTable";
 
 /**
  * Placing chips, the same at every table: the selected chip goes onto whichever
- * betting spot you click (with none selected, a chip menu opens by the spot), and
+ * betting spot you click (with none selected, a chip menu opens by the spot: the chip
+ * picked from it is selected and placed there), and
  * right-clicking a spot takes the last one back. Chips can be dragged onto spots too. Esc deselects the chip.
  */
 export function useChipPlacement<Spot extends string>({
@@ -17,10 +18,11 @@ export function useChipPlacement<Spot extends string>({
   undo: (spot: Spot) => void;
 }) {
   const [chip, setChip] = useState<number | null>(null);
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const close = useCallback(() => setAnchor(null), []);
+  /** The spot the chip menu was opened for, and where it is on screen. */
+  const [menuFor, setMenuFor] = useState<{ spot: Spot; anchor: DOMRect } | null>(null);
+  const close = useCallback(() => setMenuFor(null), []);
   useEffect(() => {
-    if (!open) setAnchor(null);
+    if (!open) setMenuFor(null);
   }, [open]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setChip(null);
@@ -28,16 +30,19 @@ export function useChipPlacement<Spot extends string>({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const onSpot = (spot: Spot, el: HTMLElement, action: "place" | "undo") => {
+  // Any element will do (an SVG shape too): it's only used for where to put the menu.
+  const onSpot = (spot: Spot, el: Element, action: "place" | "undo") => {
     if (action === "undo") undo(spot);
     else if (chip) place(spot, chip);
-    else setAnchor(el.getBoundingClientRect());
+    else setMenuFor({ spot, anchor: el.getBoundingClientRect() });
   };
-  const menu = anchor && (
+  const menu = menuFor && (
     <ChipMenu
-      anchor={anchor}
+      anchor={menuFor.anchor}
+      // The chip picked is selected, and goes on the spot that was clicked.
       onPick={(v) => {
         setChip(v);
+        place(menuFor.spot, v);
         close();
       }}
       onClose={close}
@@ -50,7 +55,8 @@ export function useChipPlacement<Spot extends string>({
 
 /**
  * The chips, in a little menu by the betting spot you clicked with no chip selected.
- * Picking one selects it (as if picked from the bar below) and closes the menu.
+ * Picking one selects it (as if picked from the bar below), places it on that spot and
+ * closes the menu.
  * Clicking anywhere else, Esc, scrolling or resizing also closes it.
  */
 function ChipMenu({
