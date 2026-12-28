@@ -12,14 +12,14 @@ export default function AuthModal() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Reset the form each time the popup opens or switches mode.
+  // Reset the form each time the popup opens or switches mode
   useEffect(() => {
     setError(null);
     setPassword("");
     setConfirm("");
   }, [authModal]);
 
-  // Close on Escape.
+  // Close on Escape
   useEffect(() => {
     if (!authModal) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeAuth();

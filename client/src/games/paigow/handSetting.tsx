@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { PG_RULES, type PgCard, type PgSetHand } from "../../../../shared/paigow";
-import { aceHighPaiGow, bestPlay, fouled, mainOutcome, rankHigh, type BestPlay, type PgHands, type PgOutcome } from "../../../../shared/paigowHands";
+import { PG_RULES, type FortuneKind, type PgCard, type PgSetHand } from "../../../../shared/paigow";
+import { aceHighPaiGow, bestPlay, fortuneKind, fouled, mainOutcome, rankHigh, type BestPlay, type PgHands, type PgOutcome } from "../../../../shared/paigowHands";
 import { startDrag } from "../../drag";
 import { emitAck, type PaiGowSnapshot } from "../../realtime";
 
@@ -31,6 +31,8 @@ export interface HandSetting {
   surrendered: boolean;
   /** The dealer has ace high: you push whatever you do, so you can end your turn without setting your hand. */
   aceHigh: boolean;
+  /** You bet the Fortune Bonus and your cards make this bonus hand (surrendering gives it up). */
+  bonus: FortuneKind | null;
   /** You can end your turn: 5 in H and 2 in L (and no foul), or the dealer has ace high. */
   ready: boolean;
   /** The hands as placed fouls (the low hand outranks the high one). */
@@ -127,6 +129,7 @@ export function useHandSetting(snap: PaiGowSnapshot | null, myUserId: number | u
   const aceHigh = !!dealer && aceHighPaiGow(dealer);
   // With ace high it makes no difference how the hand's set, so nothing's held up.
   const foul = full && !aceHigh && fouled({ high: placed("H"), low: placed("L") });
+  const bonus = inRound && view.seats[k]!.bets.fortuneBonus && cards.length === PG_RULES.cardsPerHand ? fortuneKind(cards) : null;
   const ready = active && (aceHigh || (full && !foul));
   const outcome = full && !foul && dealer ? mainOutcome({ high: placed("H"), low: placed("L") }, dealer).outcome : null;
 
@@ -189,6 +192,7 @@ export function useHandSetting(snap: PaiGowSnapshot | null, myUserId: number | u
     ready,
     foul,
     aceHigh,
+    bonus,
     dealer,
     outcome,
     best,

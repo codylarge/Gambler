@@ -28,6 +28,8 @@ export default function PaiGowPlay({ gameId, name }: { gameId: string; name: str
   useTakeSeat(gameId, preloadCards);
   useTableTheme(gameId);
   const [toast, setToast] = useState<string | null>(null);
+  // Whether the table's laid out narrow, so your End turn buttons go on it.
+  const [narrow, setNarrow] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -110,6 +112,7 @@ export default function PaiGowPlay({ gameId, name }: { gameId: string; name: str
           snap={snap}
           myUserId={myId}
           onSpot={onSpot}
+          onNarrow={setNarrow}
           onMoveSeat={async (seat) => {
             const err = await emitAck("pg:move", { seat });
             if (err) setToast(err);
@@ -118,7 +121,7 @@ export default function PaiGowPlay({ gameId, name }: { gameId: string; name: str
       </main>
 
       <footer className="grid min-h-20 place-items-center border-t border-white/15 bg-gradient-to-b from-[#303033] to-[#121213] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] sm:min-h-24 sm:px-4 sm:py-3 [@media(max-height:500px)]:min-h-0 [@media(max-height:500px)]:py-1.5">
-        <MyCards view={snap?.view ?? null} myUserId={myId} onError={setToast} chip={chip} onChip={setChip} onDropChip={dropChip} />
+        <MyCards view={snap?.view ?? null} myUserId={myId} buttonsOnTable={narrow} onError={setToast} chip={chip} onChip={setChip} onDropChip={dropChip} />
       </footer>
 
       {chipMenu}

@@ -1,4 +1,4 @@
-import { PG_BET_SPOTS, PG_RULES, PG_SPOT_NAMES, pgBetTotal, type PaiGowView, type PgResult } from "../../../../shared/paigow";
+import { FORTUNE_PAYS, PG_BET_SPOTS, PG_RULES, PG_SPOT_NAMES, pgBetTotal, type PaiGowView, type PgResult } from "../../../../shared/paigow";
 
 import { emitAck } from "../../realtime";
 import { BettingBar, BEVEL_STYLE, BTN_TONE, GLOSS } from "../blackjack/BlackjackControls";
@@ -29,8 +29,11 @@ export default function MyCards({
   chip,
   onChip,
   onDropChip,
+  buttonsOnTable = false,
 }: {
   view: PaiGowView | null;
+  /** The table's narrow (a phone, or an upright tablet): End turn and the hint are up on it, not here. */
+  buttonsOnTable?: boolean;
   myUserId?: number;
   /** The chip selected for placing on the betting spots. */
   chip: number | null;
@@ -45,6 +48,7 @@ export default function MyCards({
   const inRound = !!view && k >= 0 && view.inRound[k];
 
   const phone = usePhone();
+  const buttonsUp = phone || buttonsOnTable;
 
   const send = async (event: string) => {
     const err = await emitAck(event);
@@ -118,13 +122,15 @@ export default function MyCards({
     >
       {/* Balances the buttons (and the gap before them), in proportion to the cards left,
           so with all seven the cards are centred. */}
-      <div
-        aria-hidden
-        className="hidden w-[calc((13rem+1.5rem)*var(--n)/7)] shrink-0 transition-[width] duration-300 sm:block"
-      />
+      {!buttonsUp && (
+        <div
+          aria-hidden
+          className="hidden w-[calc((13rem+1.5rem)*var(--n)/7)] shrink-0 transition-[width] duration-300 sm:block"
+        />
+      )}
 
       {/* On a phone the buttons are up on the table (see PaiGowTable), and anything to say sits just above. */}
-      {phone && note && (
+      {buttonsUp && note && (
         <p className={`absolute inset-x-2 top-0 -translate-y-[calc(100%+0.5rem)] rounded-full bg-black/70 px-3 py-1 text-center text-xs ${note.className}`}>
           {note.text}
         </p>
@@ -136,6 +142,8 @@ export default function MyCards({
       <div
         className="flex w-[calc(var(--cw)*(1+6*(1-var(--ov))))] shrink-0 transition-[width,margin] duration-300 sm:mr-[calc(1.5rem*min(var(--n),1))] sm:w-[calc(var(--cw)*(var(--n)*(1-var(--ov))+var(--ov)*min(var(--n),1)))] sm:justify-start min-h-[calc(var(--cw)*1.455+0.75rem)] sm:min-h-[calc(var(--cw)*1.455+0.75rem)] items-end justify-center py-1.5 sm:pb-0 sm:pt-3 [--cw:clamp(38px,min(100cqw/4.72,22vh),112px)] [--ov:0.38] sm:[--cw:clamp(38px,min((100cqw-256px)/5.92,15vh),112px)] sm:[--ov:0.18]"
         aria-label="Your cards"
+        // With the buttons up on the table, the cards have the width to themselves (centred).
+        style={buttonsUp && !phone ? ({ marginRight: 0, "--cw": "clamp(38px,min(100cqw/5.92,15vh),112px)" } as CSSProperties) : undefined}
       >
         {inHand.map((i, n) => {
           const picked = setting.selected.includes(i);
@@ -159,7 +167,7 @@ export default function MyCards({
         {inHand.length === 0 && <p className="self-center text-sm sm:hidden text-stone-400">All your cards are placed.</p>}
       </div>
 
-      {!phone && <TurnButtons setting={setting} />}
+      {!buttonsUp && <TurnButtons setting={setting} />}
     </div>
   );
 }
@@ -184,12 +192,16 @@ function endPlan(setting: HandSetting): { action: "end" | "surrender"; warning: 
     };
   }
   const why = setting.foul ? "Foul: your high hand has to beat your low hand. " : "";
-  if (!setting.dealer) return { action: "surrender", warning: `${why}Ending now surrenders your hand.` };
+  // Surrendering gives up a Fortune Bonus win too.
+  const bonus = setting.bonus ? FORTUNE_PAYS[setting.bonus].name : null;
+  const andBonus = bonus ? ` You'd lose your bonus (${bonus}) too.` : "";
+  if (!setting.dealer) return { action: "surrender", warning: `${why}Ending now surrenders your hand.${andBonus}` };
   if (setting.foul || (best && best.outcome !== "lose"))
     return {
       action: "surrender",
-      warning: `${why}Ending now surrenders your hand${best && best.outcome !== "lose" ? `, but it can ${best.outcome}! ${better}` : "."}`,
+      warning: `${why}Ending now surrenders your hand${best && best.outcome !== "lose" ? `, but it can ${best.outcome}! ${better}` : "."}${andBonus}`,
     };
+  if (bonus) return { action: "surrender", warning: `Are you sure you want to surrender? You have a bonus (${bonus}).` };
   return { action: "surrender", warning: null };
 }
 
@@ -197,7 +209,7 @@ function endPlan(setting: HandSetting): { action: "end" | "surrender"; warning: 
 function turnNote(setting: HandSetting) {
   const plan = endPlan(setting);
   return setting.aceHigh
-    ? { text: "Ace high: you push", className: "font-semibold text-amber-300" }
+    ? { text: "Ace high: all hands push", className: "font-semibold text-amber-300" }
     : setting.confirming && plan.warning
       ? { text: plan.warning, className: "font-semibold text-amber-300" }
       : setting.foul
