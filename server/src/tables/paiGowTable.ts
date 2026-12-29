@@ -102,11 +102,6 @@ export class PaiGowTable {
   /** With nobody else's clock running, how long before the hands of those who've left are set for them. */
   private leaverTimer: NodeJS.Timeout | null = null;
   private graceTimers = new Map<number, NodeJS.Timeout>();
-  /**
-   * People who left mid-round: their seat (and hand) stays till the round's over, in
-   * case they come back. If they don't, their hand's set the house way when time's up.
-   */
-  private leftMidRound = new Set<number>();
   /** The bets each player has placed for the coming round, in order, for taking them back. */
   private placed = new Map<number, { spot: PgBetSpot; amount: number }[]>();
   /** Admin testing: the ace high every deal comes out as, and the admin who asked for it. */
@@ -292,14 +287,9 @@ export class PaiGowTable {
 
   private startSetting() {
     this.phase = "setting";
-<<<<<<< HEAD
     // Someone alone takes as long as they like to set their hand (anyone who's left
     // during the deal is seen to by watchLeavers).
     if (this.humans().length >= 2) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
-=======
-    // Someone alone takes as long as they like to set their hand (unless they've walked out).
-    if (!this.alone() || this.leftMidRound.size) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
     // The dealer lays out their hand, face up, once the players have had a look at theirs.
     this.botTimers.push(
       setTimeout(() => {
@@ -503,19 +493,8 @@ export class PaiGowTable {
     this.surrendered = this.seats.map(() => false);
     this.results = this.seats.map(() => null);
     this.clearTimer();
-    // Whoever walked out mid-round (and didn't come back) goes now.
-    const gone = [...this.leftMidRound];
-    this.leftMidRound.clear();
-    for (const userId of gone) {
-      const k = this.seatIndex(userId);
-      if (k >= 0) this.removeSeat(k);
-    }
-    if (gone.length && this.humans().length === 0) {
-      this.seats = this.seats.map(() => null);
-      this.stop();
-    } else this.maybeStart();
+    this.maybeStart();
     this.broadcast();
-    if (gone.length) this.hooks.onSeatsChanged();
   }
 
   /** Nobody (but bots) left: stop and clear the table. */
@@ -532,7 +511,6 @@ export class PaiGowTable {
     this.dealerSet = null;
     this.surrendered = this.seats.map(() => false);
     this.results = this.seats.map(() => null);
-    this.leftMidRound.clear();
   }
 
   // ---------- Player input ----------
@@ -674,15 +652,9 @@ export class PaiGowTable {
   sit(user: PlayerSummary): string | null {
     const k = this.seatIndex(user.id);
     if (k >= 0) {
-<<<<<<< HEAD
       // Back again (another tab, after a reconnect, or before a hand they walked out on is over).
       this.seats[k]!.connected = true;
       this.seats[k]!.leaving = false;
-=======
-      // Back again (another tab, after a reconnect, or after walking out mid-round).
-      this.seats[k]!.connected = true;
-      this.leftMidRound.delete(user.id);
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
     } else {
       // As near the middle as there's room, like the bots.
       const free = SEAT_ORDER.find((i) => !this.seats[i]) ?? -1;
@@ -709,7 +681,6 @@ export class PaiGowTable {
     this.clearGrace(userId);
     const k = this.seatIndex(userId);
     if (k < 0) return;
-<<<<<<< HEAD
     const s = this.seats[k]!;
     if (s.leaving) return;
     this.placed.delete(userId);
@@ -732,22 +703,6 @@ export class PaiGowTable {
     // Bots only play alongside people: once the last person leaves, they go too (after
     // the round, if anyone who's left still has a hand in it).
     if (this.humans().length === 0 && !this.seats.some((x) => x?.leaving)) {
-=======
-    // Walking out mid-round doesn't take the hand with them: it stays and plays out, in
-    // case they come back. If they don't, it's set the house way when time's up (the
-    // clock runs even if they were alone), settled like anyone's, and then they go.
-    const mid = this.inRound[k] && (this.phase === "dealing" || this.phase === "setting");
-    if (mid && !this.seats[k]!.bot) {
-      this.leftMidRound.add(userId);
-      this.seats[k]!.connected = false;
-      if (this.phase === "setting" && !this.timer) this.setTimer(PG_TIMING.settingMs, () => this.setTimeUp());
-      this.broadcast();
-      return;
-    }
-    this.removeSeat(k);
-    // Bots only play alongside people: once the last person leaves, they go too.
-    if (this.humans().length === 0) {
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
       this.seats = this.seats.map(() => null);
       this.stop();
     } else {
@@ -755,28 +710,10 @@ export class PaiGowTable {
       if (this.phase === "setting" && this.humans().length < 2) this.clearTimer();
       this.watchLeavers();
       this.checkAllSet();
-<<<<<<< HEAD
-=======
-      // Down to one person mid-round: no more clock on setting their hand (unless it's someone who walked out).
-      if (this.phase === "setting" && this.alone() && !this.leftMidRound.size) this.clearTimer();
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
       this.maybeStart(); // everyone left may be ready now (or they're alone: no clock)
     }
     this.broadcast();
     this.hooks.onSeatsChanged();
-  }
-
-  /** Takes someone's seat away, with their hand. */
-  private removeSeat(k: number) {
-    const userId = this.seats[k]!.userId;
-    this.seats[k] = null;
-    this.placed.delete(userId);
-    if (this.aceHighRig?.userId === userId) this.aceHighRig = null; // a rig goes with whoever set it
-    if (this.fortuneRig?.userId === userId) this.fortuneRig = null;
-    this.results[k] = null;
-    this.inRound[k] = false;
-    this.sets[k] = null;
-    this.surrendered[k] = false;
   }
 
   /** All of a player's connections dropped: hold their seat for a little while. */

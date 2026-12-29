@@ -302,7 +302,7 @@ describe("Pai Gow round", () => {
     }
   });
 
-  test("the ready-up clock stops once everyone else leaves; the setting clock runs for someone who walked out", () => {
+  test("the ready-up clock stops once everyone else leaves; someone who walked out is set after a short wait", () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
     try {
       const t = newTable();
@@ -320,9 +320,11 @@ describe("Pai Gow round", () => {
       assert.ok(t.view(1).timer);
       assert.equal(setHouseWay(t, 1), null);
       t.leave(2);
-      assert.ok(t.view(1).timer, "player 2's hand waits for them till time's up");
-      mock.timers.tick(PG_TIMING.settingMs);
-      assert.equal(t.view(1).phase, "done");
+      assert.equal(t.view(1).timer, null, "no setting clock with one person left");
+      mock.timers.tick(BJ_TIMING.leftAloneMs - 1);
+      assert.equal(t.view(1).phase, "setting", "player 2's hand waits a little for them");
+      mock.timers.tick(1);
+      assert.equal(t.view(1).phase, "done", "then it's set for them");
       t.leave(1);
     } finally {
       mock.timers.reset();
@@ -564,22 +566,12 @@ describe("Pai Gow betting", () => {
       giveDealer(t, ...DULL);
       assert.equal(t.surrender(1), null);
       t.leave(2);
-<<<<<<< HEAD
       assert.equal(t.view(1).phase, "setting", "player 2's hand is still played");
       assert.equal(settled.length, 0);
       mock.timers.tick(BJ_TIMING.leftAloneMs);
       assert.equal(t.view(1).phase, "done");
-      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled with everyone");
-=======
-      assert.equal(settled.length, 0, "player 2's hand stays in, in case they come back");
-      assert.ok(t.view(1).seats[2], "their seat's kept");
-      mock.timers.tick(PG_TIMING.settingMs);
-      const v = t.view(1);
-      assert.equal(v.phase, "done");
-      assert.equal(v.sets[2]!.high.length, 5, "set the house way at the last moment");
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
       assert.deepEqual(settled.find((x) => x.userId === 1), { userId: 1, net: -50 });
-      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled like anyone");
+      assert.equal(settled.filter((x) => x.userId === 2).length, 1, "player 2 settled with everyone");
       mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
       assert.equal(t.view(1).seats[2], null, "and gone once the round's over");
       t.leave(1);
@@ -588,17 +580,12 @@ describe("Pai Gow betting", () => {
     }
   });
 
-<<<<<<< HEAD
   test("someone who leaves alone has their hand played the hint's way after a short wait", () => {
-=======
-  test("walking out alone mid-round: the hand plays out when time's up, unless they come back", () => {
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
     mock.timers.enable({ apis: ["setTimeout", "Date"] });
     try {
       const settled: { userId: number; net: number }[] = [];
       const t = newTable(settled);
       sitAndBet(t, 1);
-<<<<<<< HEAD
       t.ready(1);
       mock.timers.tick(dealDurationMs());
       giveDealer(t, ...DULL);
@@ -689,29 +676,6 @@ describe("Pai Gow betting", () => {
       assert.equal(t.view(1).sets[3], null, "nothing's set for you");
       assert.equal(setHouseWay(t, 1), null);
       t.leave(1);
-=======
-      t.addBet(1, 10, "fortuneBonus");
-      t.ready(1);
-      mock.timers.tick(dealDurationMs());
-      assert.equal(t.view(1).timer, null, "alone: no clock");
-      t.leave(1);
-      assert.ok(t.view(1).timer, "walked out: the clock runs");
-      t.sit(human(1));
-      mock.timers.tick(PG_TIMING.settingMs);
-      assert.equal(t.view(1).phase, "done", "the clock still ran out");
-      assert.equal(settled.length, 1);
-      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
-      assert.ok(t.view(1).seats[3], "came back, so they keep their seat");
-
-      sitAndBet(t, 1);
-      t.ready(1);
-      mock.timers.tick(dealDurationMs());
-      t.leave(1);
-      mock.timers.tick(PG_TIMING.settingMs);
-      assert.equal(settled.length, 2, "played out without them");
-      mock.timers.tick(PG_TIMING.doneMs + JACKPOT_EXTRA_MS);
-      assert.equal(t.view(1).seats[3], null, "then they're gone");
->>>>>>> 586321c27c1844b0ac5421716cf87954fb374f1f
     } finally {
       mock.timers.reset();
     }
