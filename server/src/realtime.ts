@@ -270,7 +270,21 @@ export function setupRealtime(httpServer: HttpServer) {
       ack?.(err ? { error: err } : {});
     });
 
-    // Baccarat: betting (there's no deal yet).
+    // Baccarat: readying up for the next deal (Repeat bets last round's and readies up).
+    socket.on("bac:ready", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const err = t.ready(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+    socket.on("bac:repeat", (ack?: Ack) => {
+      const t = seatedTable();
+      if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });
+      const err = t.repeatBet(player.id);
+      ack?.(err ? { error: err } : {});
+    });
+
+    // Baccarat: betting, between rounds.
     socket.on("bac:bet", (payload: unknown, ack?: Ack) => {
       const t = seatedTable();
       if (!(t instanceof BaccaratTable)) return ack?.({ error: "You're not seated at Baccarat" });

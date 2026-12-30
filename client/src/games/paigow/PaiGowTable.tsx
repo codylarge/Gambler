@@ -180,8 +180,10 @@ function collapsedSeats(seats: (PaiGowSeat | null)[], myUserId: number | undefin
 
 // ---- The deal, as it happens ----
 
-/** Milliseconds into the current step (and the time it has left), ticking locally. */
-export function useTableClock(snap: PaiGowSnapshot | null) {
+/** Milliseconds into the current step (and the time it has left), ticking locally. Any table's snapshot will do. */
+export function useTableClock(
+  snap: { view: { timer: { remainingMs: number; totalMs: number } | null }; receivedAt: number } | null,
+) {
   const [now, setNow] = useState(() => performance.now());
   const timer = snap?.view.timer;
   useEffect(() => {

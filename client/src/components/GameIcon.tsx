@@ -5,10 +5,11 @@ const ART: Record<string, string> = {
   "free-bet": "/assets/games/freebet.webp",
   trilux: "/assets/games/trilux.webp",
   "pai-gow": "/assets/games/paigow.webp",
+  // The table's scoreboard, drawn with a made-up shoe.
+  baccarat: "/assets/games/baccarat.webp",
 };
 
 const PLACEHOLDER: Record<string, { initials: string; from: string; to: string }> = {
-  baccarat: { initials: "BC", from: "#78350f", to: "#f59e0b" },
   craps: { initials: "CR", from: "#064e3b", to: "#10b981" },
   roulette: { initials: "RL", from: "#1f2937", to: "#dc2626" },
 };

@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { BJ_RULES } from "../../../shared/blackjack";
 import { getGame } from "../../../shared/games";
@@ -8,8 +9,9 @@ import GameIcon from "../components/GameIcon";
 import BlackjackTable, { statusText } from "../games/blackjack/BlackjackTable";
 import PaiGowTable, { statusText as paiGowStatus, useTableClock } from "../games/paigow/PaiGowTable";
 import { useBaccaratWatch, useCountdown, usePaiGowWatch, useTableWatch } from "../realtime";
-import BaccaratTable from "../games/baccarat/BaccaratTable";
-import { BAC_RULES } from "../../../shared/baccarat";
+import BaccaratTable, { ScoreboardModal, resultLine } from "../games/baccarat/BaccaratTable";
+import BaccaratBoard from "../games/baccarat/BaccaratBoard";
+import { BAC_RULES, type BaccaratView } from "../../../shared/baccarat";
 import { useTableTheme } from "../tableTheme";
 
 /**
@@ -168,11 +170,22 @@ function PaiGowRoom({ gameId, name }: { gameId: string; name: string }) {
   );
 }
 
-/** Baccarat's room: the table, and who's at it. */
+/** What the Baccarat table's up to, in a few words. */
+function baccaratStatus(view: BaccaratView, remainingMs: number | null) {
+  if (view.phase === "waiting")
+    return remainingMs != null ? `Taking bets · ${Math.ceil(remainingMs / 1000)}s` : "Taking bets";
+  if (view.phase === "done" && view.coup) return resultLine(view.coup).text;
+  return "Dealing";
+}
+
+/** Baccarat's room: the table, what it's up to, and its scoreboard (live, click it for the big one). */
 function BaccaratRoom({ gameId, name }: { gameId: string; name: string }) {
   const snap = useBaccaratWatch(gameId);
+  const { remainingMs } = useTableClock(snap);
   const session = useSession();
-  const players = snap?.view.seats.flatMap((s) => (s ? [s] : [])) ?? [];
+  const players = snap?.view.seats.flatMap((s) => (s && !s.leaving ? [s] : [])) ?? [];
+  const [boardOpen, setBoardOpen] = useState(false);
+  const closeBoard = useCallback(() => setBoardOpen(false), []);
 
   return (
     <>
@@ -181,18 +194,32 @@ function BaccaratRoom({ gameId, name }: { gameId: string; name: string }) {
       </RoomHeader>
       <JoinError />
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px]">
-        <section className="aspect-[3/4] max-h-[80vh] w-full sm:aspect-[16/10]">
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
+        {/* The table's own shape (it's wide), so a phone has no empty space round it. */}
+        <section className="aspect-[1000/610] max-h-[80vh] w-full">
           <BaccaratTable snap={snap} myUserId={session?.id} compact />
         </section>
-        <aside>
+        <aside className="flex flex-col gap-6">
           <StatusCard
-            status={snap ? "Waiting for the game to open" : null}
+            status={snap ? baccaratStatus(snap.view, remainingMs) : null}
             taken={players.length}
             seats={BAC_RULES.seats}
           />
+          {snap && (
+            <button
+              onClick={() => setBoardOpen(true)}
+              className="group block w-full max-w-md self-center overflow-hidden rounded-lg text-left transition hover:brightness-110 lg:max-w-none"
+              title="Open the scoreboard"
+            >
+              <BaccaratBoard history={snap.view.history} />
+              <span className="mt-1 block text-center text-xs text-stone-400 group-hover:text-primary">
+                Click to enlarge
+              </span>
+            </button>
+          )}
         </aside>
       </div>
+      {boardOpen && snap && <ScoreboardModal history={snap.view.history} onClose={closeBoard} />}
     </>
   );
 }

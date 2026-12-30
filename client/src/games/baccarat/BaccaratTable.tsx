@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import {
   BAC_BET_SPOTS,
   BAC_RULES,
@@ -6,13 +6,27 @@ import {
   BAC_SIDE_BET_INFO,
   BAC_SIDE_BETS,
   BAC_SPOT_NAMES,
+  bacWonBets,
+  cardTimes,
+  dealSequence,
+  handTotal,
   type BacBetSpot,
+  type BacCoup,
+  type BacHand,
+  type BacResult,
   type BacSideBet,
+  type BacWinner,
   type BaccaratSeat,
+  type BaccaratView,
 } from "../../../../shared/baccarat";
+import JackpotBanner from "../../components/JackpotBanner";
+import BaccaratBoard, { BOARD_RATIO } from "./BaccaratBoard";
+import PlayingCard from "../../components/PlayingCard";
+import type { Card } from "../../../../shared/blackjack";
 import type { BaccaratSnapshot } from "../../realtime";
 import { themeVars } from "../../tableTheme";
 import { chipFor } from "../blackjack/BlackjackTable";
+import { useTableClock } from "../paigow/PaiGowTable";
 
 /** Clicks on your betting areas: place the selected chip (or pick one), or take one back. */
 export type BacSpotHandler = (spot: BacBetSpot, el: Element, action: "place" | "undo") => void;
@@ -121,6 +135,7 @@ function SeatWedge({
   idBase,
   onSpot,
   onSide,
+  result,
 }: {
   k: number;
   seat: BaccaratSeat | null;
@@ -130,6 +145,8 @@ function SeatWedge({
   onSpot?: BacSpotHandler;
   /** The arrows that switch the side bet (yours, while bets are open). */
   onSide?: BacSideHandler;
+  /** Once the round's over: how this seat's bets did. */
+  result?: BacResult | null;
 }) {
   const sideBet = BAC_SIDE_BET_INFO[seat?.sideBet ?? "dragon"];
   /** The side bet before or after this one in the list, round and round. */
@@ -325,7 +342,9 @@ function SeatWedge({
       {/* The chips on each bet, on top of everything. */}
       {seat &&
         BAC_BET_SPOTS.map((b) =>
-          seat.bets[b] ? <SpotChips key={b} amount={seat.bets[b]} {...chipAt[b]} /> : null,
+          seat.bets[b] ? (
+            <SpotChips key={b} amount={seat.bets[b]} net={result && (b === "side" ? result.side : result[b])?.net} {...chipAt[b]} />
+          ) : null,
         )}
     </g>
   );
@@ -337,13 +356,20 @@ const CHIP = 32;
 /**
  * Chips on a bet, at radius r and angle a: the chip for the amount, with the amount on
  * a tag across its foot, turned to face the dealer like everything else in the wedge.
+ * Once the round's settled (`net` given), a winning bet's tag shows what it won, a push
+ * says so, and a losing bet's chips fade.
  */
-function SpotChips({ amount, r, a }: { amount: number; r: number; a: number }) {
+function SpotChips({ amount, r, a, net }: { amount: number; r: number; a: number; net?: number | null }) {
   const [x, y] = pt(r, a);
-  const text = amount.toLocaleString();
+  const settled = net != null;
+  const text = !settled ? amount.toLocaleString() : net > 0 ? `+${net.toLocaleString()}` : net === 0 ? "Push" : amount.toLocaleString();
   const tagW = text.length * 6.4 + 10;
+  const tone = settled && net > 0 ? "#6ee7a0" : settled && net === 0 ? "#e7e5e4" : "var(--table-secondary)";
   return (
-    <g transform={`translate(${f(x)} ${f(y)}) rotate(${f(a - 90)})`} style={{ pointerEvents: "none" }}>
+    <g
+      transform={`translate(${f(x)} ${f(y)}) rotate(${f(a - 90)})`}
+      style={{ pointerEvents: "none", opacity: settled && net < 0 ? 0.3 : 1, transition: "opacity 0.6s" }}
+    >
       <image
         key={chipFor(amount)}
         href={`/assets/chips/chip_${chipFor(amount)}.webp`}
@@ -362,7 +388,7 @@ function SpotChips({ amount, r, a }: { amount: number; r: number; a: number }) {
         fontWeight={600}
         textAnchor="middle"
         className="bj-plain"
-        style={{ fill: "var(--table-secondary)", fontVariantNumeric: "tabular-nums" }}
+        style={{ fill: tone, fontVariantNumeric: "tabular-nums" }}
       >
         {text}
       </text>
@@ -405,23 +431,44 @@ function FanLines() {
  * PLAYER | BANKER in the middle, where those two hands will be dealt: level with the
  * ends of the fan, with a line between them twice as tall as the lettering.
  */
-function HandLabels() {
+function HandLabels({ winner }: { winner: BacWinner | null }) {
   const size = 40;
-  // Halfway across the fan's end, where it meets the side of the table.
-  const y = C.y + ((INNER + RING.seat[1]) / 2) * Math.sin(rad(180 - FROM));
-  const baseline = y + size * 0.35;
+  const baseline = HAND_LABEL_Y + size * 0.35;
+  // Once the round's over the winning side glows and the other fades (a tie: both stay).
+  const look = (side: "player" | "banker"): CSSProperties =>
+    !winner || winner === "tie"
+      ? {}
+      : winner === side
+        ? { filter: "drop-shadow(0 0 10px currentColor)", opacity: 1 }
+        : { opacity: 0.3 };
   return (
     <g style={{ ...PRINT, pointerEvents: "none" }}>
-      <text x={C.x - 22} y={baseline} fontSize={size} letterSpacing={3} textAnchor="end" style={{ fill: "var(--table-tertiary)" }}>
+      <text
+        x={C.x - 22}
+        y={baseline}
+        fontSize={size}
+        letterSpacing={3}
+        textAnchor="end"
+        style={{ fill: "var(--table-tertiary)", color: "var(--table-tertiary)", transition: "opacity 0.4s", ...look("player") }}
+      >
         PLAYER
       </text>
-      <line x1={C.x} y1={y - size} x2={C.x} y2={y + size} style={{ ...LINE, strokeWidth: 2.5 }} />
-      <text x={C.x + 22} y={baseline} fontSize={size} letterSpacing={3} style={{ fill: "var(--table-secondary)" }}>
+      <line x1={C.x} y1={HAND_LABEL_Y - size} x2={C.x} y2={HAND_LABEL_Y + size} style={{ ...LINE, strokeWidth: 2.5 }} />
+      <text
+        x={C.x + 22}
+        y={baseline}
+        fontSize={size}
+        letterSpacing={3}
+        style={{ fill: "var(--table-secondary)", color: "var(--table-secondary)", transition: "opacity 0.4s", ...look("banker") }}
+      >
         BANKER
       </text>
     </g>
   );
 }
+
+/** Where PLAYER | BANKER sit: halfway across the fan's end, where it meets the side of the table. */
+const HAND_LABEL_Y = C.y + ((INNER + RING.seat[1]) / 2) * Math.sin(rad(180 - FROM));
 
 /** The whole table, drawn to fit the box it's given (it keeps its shape). */
 function TableSvg({
@@ -430,12 +477,17 @@ function TableSvg({
   idBase,
   onSpot,
   onSide,
+  results,
+  winner,
 }: {
   seats: (BaccaratSeat | null)[];
   myIndex: number;
   idBase: string;
   onSpot?: BacSpotHandler;
   onSide?: BacSideHandler;
+  /** Once the round's over: how each seat did, and which hand won. */
+  results: (BacResult | null)[];
+  winner: BacWinner | null;
 }) {
   return (
     <svg viewBox={`0 0 ${VB.w} ${VB.h}`} className="block h-full w-full overflow-visible" aria-label="The Baccarat table">
@@ -450,7 +502,7 @@ function TableSvg({
       {/* The rail, then the felt inside it. */}
       <path d={FELT_PATH} fill={`url(#${idBase}-felt)`} stroke="#150d08" strokeWidth={14} strokeLinejoin="round" />
       <path d={FELT_PATH} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={2} transform="translate(0 1)" />
-      <HandLabels />
+      <HandLabels winner={winner} />
       <FanLines />
       {Array.from({ length: BAC_RULES.seats }, (_, k) => (
         <SeatWedge
@@ -461,6 +513,7 @@ function TableSvg({
           idBase={idBase}
           onSpot={k === myIndex ? onSpot : undefined}
           onSide={k === myIndex ? onSide : undefined}
+          result={results[k]}
         />
       ))}
     </svg>
@@ -477,12 +530,14 @@ function MyWedge({
   idBase,
   onSpot,
   onSide,
+  result,
 }: {
   k: number;
   seat: BaccaratSeat;
   idBase: string;
   onSpot?: BacSpotHandler;
   onSide?: BacSideHandler;
+  result: BacResult | null;
 }) {
   const { a0, a1, mid, split } = wedge(k);
   const [inner, outer] = [INNER, RING.seat[1]];
@@ -491,7 +546,7 @@ function MyWedge({
   const top = C.y + inner * Math.cos(rad(SPAN / 2)) - 8;
   const bottom = C.y + outer + 6;
   return (
-    <svg viewBox={`${f(C.x - half)} ${f(top)} ${f(2 * half)} ${f(bottom - top)}`} className="block h-full w-full" aria-label="Your bets">
+    <svg viewBox={`${f(C.x - half)} ${f(top)} ${f(2 * half)} ${f(bottom - top)}`} className="absolute inset-0 block h-full w-full" aria-label="Your bets">
       <g transform={`rotate(${f(90 - mid)} ${C.x} ${C.y})`}>
         <path d={ringPiece(inner, outer, a0, a1)} fill="#17623a" stroke="#150d08" strokeWidth={8} />
         {/* Its own lines, under the betting areas and chips. */}
@@ -502,16 +557,177 @@ function MyWedge({
           ))}
           <Spoke {...splitSpoke} a={split} />
         </g>
-        <SeatWedge k={k} seat={seat} mine idBase={`${idBase}-mine`} onSpot={onSpot} onSide={onSide} />
+        <SeatWedge k={k} seat={seat} mine idBase={`${idBase}-mine`} onSpot={onSpot} onSide={onSide} result={result} />
       </g>
     </svg>
   );
 }
 
+// ---------- The cards ----------
+
+/** Where the two hands are dealt: right on top of PLAYER | BANKER, as at a real table (table units). */
+const HANDS_H = 88;
+const HANDS = { x: 230, y: HAND_LABEL_Y - HANDS_H / 2, w: 540, h: HANDS_H };
+
+/** How far the deal has got: how many cards are up, in the order they're dealt (all of them once it's over). */
+function cardsUp(view: BaccaratView | null, elapsedMs: number) {
+  const coup = view?.coup;
+  if (!coup) return 0;
+  if (view.phase !== "dealing") return dealSequence(coup).length;
+  return cardTimes(coup).filter((t) => elapsedMs >= t).length;
+}
+
+/** The cards of each hand that are up so far. */
+function upCards(coup: BacCoup, up: number) {
+  const seq = dealSequence(coup).slice(0, up);
+  return {
+    player: seq.filter(([h]) => h === "player").map(([, i]) => coup.player[i]!),
+    banker: seq.filter(([h]) => h === "banker").map(([, i]) => coup.banker[i]!),
+  };
+}
+
+/** A card's height for its width. */
+const CARD_RATIO = 243 / 167;
+/**
+ * Each card's width, in hundredths of the hands' box width (cqw): on the table, and the
+ * most that fits on its own (each half holds the total, a sideways card and two upright).
+ */
+const CARD_CQW = 10.5;
+const CARD_CQW_MAX = 11;
+
+/**
+ * The two hands, across the box they're given: Player's cards on the left of the line,
+ * Banker's on the right, with each hand's total on the outside. A third card is dealt
+ * sideways on the outside, as casinos do (so you can see at a glance who drew), and the
+ * first two stay put. `winner`: lit up once the round's over.
+ */
+function Hands({
+  coup,
+  up,
+  winner,
+  cardCqw = CARD_CQW,
+}: {
+  coup: BacCoup;
+  up: number;
+  winner: BacWinner | null;
+  /** How big the cards are (see CARD_CQW). */
+  cardCqw?: number;
+}) {
+  const cards = upCards(coup, up);
+  const upright = (c: Card, i: number) => (
+    <PlayingCard key={`${c.rank}${c.suit}${i}`} card={c} className="shrink-0" style={{ width: `${cardCqw}cqw` }} />
+  );
+  // Turned on its side: its box is as wide as a card is tall.
+  const sideways = (c: Card) => (
+    <div
+      key={`${c.rank}${c.suit}3`}
+      className="relative shrink-0"
+      style={{ width: `${cardCqw * CARD_RATIO}cqw`, height: `${cardCqw}cqw` }}
+    >
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90" style={{ width: `${cardCqw}cqw` }}>
+        <PlayingCard card={c} className="w-full" />
+      </div>
+    </div>
+  );
+  const hand = (side: "player" | "banker") => {
+    const list = cards[side];
+    const won = winner === side || winner === "tie";
+    const total = list.length > 0 && (
+      <div
+        key="total"
+        className={`bj-plain grid size-[6cqw] shrink-0 place-items-center rounded-full font-bold tabular-nums shadow-md shadow-black/40 transition ${
+          won && winner ? "bg-white text-black ring-2 ring-primary" : "bg-black/70 text-white"
+        } text-[3.6cqw]`}
+        title={`${side === "player" ? "Player" : "Banker"} has ${handTotal(list)}`}
+      >
+        {handTotal(list)}
+      </div>
+    );
+    const firstTwo = list.slice(0, 2).map(upright);
+    const third = list[2] ? sideways(list[2]) : null;
+    // Out from the line: Player's run leftwards, Banker's rightwards.
+    const row = side === "player" ? [total, third, ...firstTwo] : [...firstTwo, third, total];
+    return (
+      <div
+        // Centred over the hand's name, as the boxes are on a real table.
+        className={`flex w-1/2 items-center justify-center gap-[1.2cqw] ${side === "player" ? "pl-[2cqw]" : "pr-[2cqw]"}`}
+      >
+        {row}
+      </div>
+    );
+  };
+  return (
+    <div className="@container flex h-full w-full items-center">
+      {hand("player")}
+      {hand("banker")}
+    </div>
+  );
+}
+
+/** The round's result in words, e.g. "Banker wins, 7 vs 5" (not "to": that reads as odds), and anything special about it. */
+export function resultLine(coup: BacCoup): { text: string; extra: string | null } {
+  const { winner, playerTotal: p, bankerTotal: b } = coup;
+  const text =
+    winner === "tie" ? `Tie at ${p}` : winner === "player" ? `Player wins, ${p} vs ${b}` : `Banker wins, ${b} vs ${p}`;
+  const extra = coup.dragon7
+    ? "Dragon 7! Banker bets push"
+    : coup.panda8
+      ? "Panda 8!"
+      : coup.natural
+        ? `Natural ${Math.max(p, b)}`
+        : null;
+  return { text, extra };
+}
+
+/** In the felt's top left corner: opens the scoreboard. */
+function ScoreboardButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      onClick={onOpen}
+      className="absolute whitespace-nowrap rounded-full border border-[#d6a630]/80 bg-black/45 px-[max(8px,1.4cqw)] py-[max(3px,0.6cqw)] text-[max(11px,1.5cqw)] font-semibold tracking-wide text-[#f6d877] transition hover:bg-black/65"
+      // As far in from the top of the felt as from its side.
+      style={{ left: "5%", top: "8.5%" }}
+      title="Open the scoreboard"
+    >
+      View board
+    </button>
+  );
+}
+
+/** The whole scoreboard in a 1000x800 window (✕, Esc or a click outside closes it). */
+export function ScoreboardModal({ history, onClose }: { history: BacHand[]; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="relative"
+        // 1000x800 where there's room, smaller (same shape) where there isn't.
+        style={{ width: `min(1000px, 96vw, calc((100dvh - 1.5rem) * ${BOARD_RATIO}))` }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <BaccaratBoard history={history} />
+        <button
+          onClick={onClose}
+          className="bj-plain absolute right-2 top-2 grid size-9 place-items-center rounded-full bg-white/10 text-lg text-stone-200 hover:bg-white/20"
+          aria-label="Close the scoreboard"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const pct = (n: number, of: number) => `${(n / of) * 100}%`;
+
 /**
  * The Baccarat table: green felt, PLAYER | BANKER in the middle where the two hands are
  * dealt, and the seven seats' betting areas fanned out round the rail, with everyone's
- * chips on them. The cards come with the game.
+ * chips on them. The cards are turned up one at a time on the deal's schedule.
  */
 export default function BaccaratTable({
   snap,
@@ -539,53 +755,114 @@ export default function BaccaratTable({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const { remainingMs, elapsedMs } = useTableClock(snap);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const closeBoard = useCallback(() => setBoardOpen(false), []);
 
-  const seats = snap?.view.seats ?? Array<BaccaratSeat | null>(BAC_RULES.seats).fill(null);
+  const view = snap?.view ?? null;
+  const seats = view?.seats ?? Array<BaccaratSeat | null>(BAC_RULES.seats).fill(null);
   const myIndex = seats.findIndex((s) => !!s && s.userId === myUserId);
-  const status = !snap ? "Connecting…" : seats.some(Boolean) ? "The game opens soon" : "No one's seated yet";
+  const coup = view?.coup ?? null;
+  const up = cardsUp(view, elapsedMs);
+  const allUp = !!coup && up === dealSequence(coup).length;
+  const done = view?.phase === "done";
+  const results = done ? view!.results : seats.map(() => null);
+  const winner = done && coup ? coup.winner : null;
 
-  // An upright phone: the table across the top, your own bets big underneath.
+  // What's going on, by the dealer.
+  let status: string;
+  let extra: string | null = null;
+  if (!view) status = "Connecting…";
+  else if (!seats.some(Boolean)) status = "No one's seated yet";
+  else if (view.phase === "waiting")
+    status = remainingMs != null ? `Place your bets · ${Math.ceil(remainingMs / 1000)}s` : "Place your bets";
+  else if (coup && allUp) ({ text: status, extra } = resultLine(coup));
+  else if (coup && up >= 4) {
+    // The pause before a third card: say who's drawing.
+    const [next] = dealSequence(coup)[up]!;
+    status = `${next === "player" ? "Player" : "Banker"} draws a third card`;
+  } else status = "Dealing…";
+
+  // An upright phone: the table across the top, the cards and your own bets big underneath.
   const portrait = !compact && box.h > box.w * 1.1;
   const closeUp = portrait && myIndex >= 0;
   // The table keeps its shape, as big as fits.
   const ratio = VB.w / VB.h;
-  const tableW = box.w ? Math.min(box.w, (closeUp ? box.h * 0.45 : box.h) * ratio) : 0;
+  const tableW = box.w ? Math.min(box.w, (closeUp ? box.h * 0.4 : box.h) * ratio) : 0;
   const tableH = tableW / ratio;
   // A small table has no room for the status by the dealer: it goes above the table.
   const statusOutside = tableW > 0 && tableW < 600 && !compact;
   const statusPill = (
+    // One line, so it stays clear of the cards just under it.
     <p
       key={status}
-      className={`animate-pop w-max rounded-full bg-black/35 px-4 py-1 font-semibold text-secondary ${
-        compact || statusOutside ? "text-xs" : "text-sm md:text-base"
-      }`}
+      className={`animate-pop w-max max-w-full rounded-full bg-black/40 px-4 py-1 text-center font-semibold ${
+        winner ? "text-white" : "text-secondary"
+      } ${compact || statusOutside ? "text-xs" : "text-sm md:text-base"}`}
     >
       {status}
+      {extra && <span className="font-bold text-primary"> · {extra}</span>}
     </p>
   );
 
   return (
-    <div ref={boxRef} className="bj-table flex h-full w-full flex-col items-center justify-center gap-3" style={themeVars("baccarat")}>
+    <div ref={boxRef} className="bj-table flex h-full w-full items-center justify-center" style={themeVars("baccarat")}>
+      <div className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-3">
       {statusOutside && statusPill}
       {tableW > 0 && (
-        <div className="relative shrink-0" style={{ width: tableW, height: tableH }}>
-          <TableSvg seats={seats} myIndex={myIndex} idBase={idBase} onSpot={onSpot} onSide={onSide} />
+        <div className="@container relative shrink-0" style={{ width: tableW, height: tableH }}>
+          <TableSvg
+            seats={seats}
+            myIndex={myIndex}
+            idBase={idBase}
+            onSpot={onSpot}
+            onSide={onSide}
+            results={results}
+            winner={winner}
+          />
+          {!compact && view && <ScoreboardButton onOpen={() => setBoardOpen(true)} />}
+          {/* The two hands, in the bowl of the fan. */}
+          {coup && (
+            <div
+              className="pointer-events-none absolute"
+              style={{ left: pct(HANDS.x, VB.w), top: pct(HANDS.y, VB.h), width: pct(HANDS.w, VB.w), height: pct(HANDS.h, VB.h) }}
+            >
+              <Hands coup={coup} up={up} winner={winner} />
+            </div>
+          )}
           {/* The status, up by the dealer. */}
           {!statusOutside && (
-            <div className="absolute left-1/2 -translate-x-1/2" style={{ top: `${(44 / VB.h) * 100}%` }}>
+            <div className="absolute left-1/2 -translate-x-1/2" style={{ top: `${(36 / VB.h) * 100}%` }}>
               {statusPill}
             </div>
           )}
+          {done && !compact && <JackpotBanner bets={bacWonBets(seats, view!.results)} className="rounded-[3%]" />}
         </div>
       )}
       {closeUp && (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1">
+          {/* The cards again, big enough to read. */}
+          {coup && (
+            <div className="w-full max-w-md shrink-0">
+              <Hands coup={coup} up={up} winner={winner} cardCqw={CARD_CQW_MAX} />
+            </div>
+          )}
           <p className="bj-plain text-xs uppercase tracking-[0.2em] text-stone-400">Your bets</p>
-          <div className="min-h-0 w-full flex-1">
-            <MyWedge k={myIndex} seat={seats[myIndex]!} idBase={idBase} onSpot={onSpot} onSide={onSide} />
+          {/* Takes whatever room is left (the wedge drawn inside it, so it can't push the rest off screen). */}
+          <div className="relative min-h-0 w-full flex-1">
+            <MyWedge
+              k={myIndex}
+              seat={seats[myIndex]!}
+              idBase={idBase}
+              onSpot={onSpot}
+              onSide={onSide}
+              result={results[myIndex] ?? null}
+            />
           </div>
         </div>
       )}
+      </div>
+      {boardOpen && view && <ScoreboardModal history={view.history} onClose={closeBoard} />}
     </div>
   );
 }

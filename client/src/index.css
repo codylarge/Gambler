@@ -112,6 +112,12 @@ body {
 .bj-table * {
   font-family: "GM Hightop", var(--font-sans);
 }
+/* The title on the Baccarat scoreboard. */
+@font-face {
+  font-family: "Baccarat";
+  src: url("/assets/fonts/Baccarat Regular.ttf") format("truetype");
+  font-display: swap;
+}
 /* Small print on the table that stays in the regular UI font (and everything inside it). */
 .bj-table .bj-plain,
 .bj-table .bj-plain * {
